@@ -2,8 +2,12 @@ const test = require("node:test")
 const assert = require("node:assert/strict")
 const fs = require("fs")
 const path = require("path")
-const { Helpers } = require("../../helpers")
 const { demoDir } = require("../../env")
+const { Helpers } = require("../../helpers")
+const { loadDemo } = require("../../src/loadDemo")
+const { EVENTS } = require("../../src/events")
+
+const helpers = new Helpers()
 
 // Splits a single CSV line the way a real CSV reader would, respecting
 // double-quoted fields, so these tests catch delimiter/escaping bugs
@@ -40,54 +44,39 @@ const demoPath = path.join(demoDir, `${DEMO_NAME}.dem`)
 const demoAvailable = fs.existsSync(demoPath)
 const skip = demoAvailable ? false : "demo fixture not present locally (demos/ is gitignored and not checked out here)"
 
-test("parseHeader row has exactly one CSV field per header column", { skip }, () => {
-    const { parseHeader } = require("@laihoe/demoparser2")
-    const helpers = new Helpers()
-    const data = fs.readFileSync(demoPath)
+test("game_header row has exactly one CSV field per header column", { skip }, () => {
+    const demo = loadDemo(demoPath)
+    const { columns, extract } = EVENTS.game_header
 
-    const header = helpers.gameHeader()
-    const parsed = parseHeader(data)
-    const row = helpers.buildRow(header, parsed)
-    const fields = splitCsvLine(row)
+    const [row] = extract(demo)
+    const fields = splitCsvLine(helpers.buildRow(columns, row))
 
-    assert.equal(fields.length, header.length)
-    assert.equal(fields[header.indexOf("map_name")], parsed.map_name)
+    assert.equal(fields.length, columns.length)
+    assert.equal(fields[columns.indexOf("map_name")], demo.mapName)
 })
 
 test("player_death rows stay aligned with the header once map_name is appended", { skip }, () => {
-    const { parseEvent, parseHeader } = require("@laihoe/demoparser2")
-    const helpers = new Helpers()
-    const data = fs.readFileSync(demoPath)
+    const demo = loadDemo(demoPath)
+    const { columns, extract } = EVENTS.player_death
 
-    const mapName = parseHeader(data).map_name
-    const kills = parseEvent(data, "player_death", ["active_weapon_name", "is_warmup_period", "total_rounds_played"])
-    const header = helpers.playerDeathsHeader()
+    const rows = extract(demo)
+    assert.ok(rows.length > 0, "expected at least one player_death event in the fixture demo")
 
-    assert.ok(kills.length > 0, "expected at least one player_death event in the fixture demo")
-
-    for (const kill of kills) {
-        const row = helpers.buildRow(header, { ...kill, map_name: mapName })
-        const fields = splitCsvLine(row)
-        assert.equal(fields.length, header.length)
-        assert.equal(fields[header.indexOf("map_name")], mapName)
+    for (const row of rows) {
+        const fields = splitCsvLine(helpers.buildRow(columns, row))
+        assert.equal(fields.length, columns.length)
+        assert.equal(fields[columns.indexOf("map_name")], demo.mapName)
     }
 })
 
 test("scoreboard rows stay aligned with the header once map_name is appended", { skip }, () => {
-    const { parseEvent, parseTicks, parseHeader } = require("@laihoe/demoparser2")
-    const helpers = new Helpers()
-    const data = fs.readFileSync(demoPath)
+    const demo = loadDemo(demoPath)
+    const { columns, extract } = EVENTS.scoreboard
 
-    const mapName = parseHeader(data).map_name
-    const gameEndTick = Math.max(...parseEvent(data, "round_end").map(x => x.tick))
-    const fields = ["4k_rounds_total", "ace_rounds_total", "deaths_total", "headshot_kills_total", "kills_total", "mvps", "score", "team_clan_name", "team_rounds_total"]
-    const header = [...fields, "map_name"]
+    const rows = extract(demo)
+    assert.ok(rows.length > 0, "expected at least one scoreboard row at game end")
 
-    const scoreboard = parseTicks(data, fields, [gameEndTick])
-    assert.ok(scoreboard.length > 0, "expected at least one scoreboard row at game end")
-
-    for (const row of scoreboard) {
-        const csvRow = helpers.buildRow(header, { ...row, map_name: mapName })
-        assert.equal(splitCsvLine(csvRow).length, header.length)
+    for (const row of rows) {
+        assert.equal(splitCsvLine(helpers.buildRow(columns, row)).length, columns.length)
     }
 })

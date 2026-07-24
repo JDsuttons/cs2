@@ -1,17 +1,18 @@
 {
+  "name": "cs2-demo-parser",
+  "version": "0.1.0",
+  "description": "Parses CS2 (.dem) demo files into CSV datasets - game headers, player deaths, and end-of-game scoreboards - either for a single match or batched across an entire demo library.",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=18"
+  },
   "dependencies": {
     "@laihoe/demoparser2": "^0.38.0",
-    "@laihoe/demoparser2-win32-x64-msvc": "^0.38.0",
     "npm": "^11.2.0"
   },
-  "devDependencies": {
-    "npm-run-all": "^4.1.5"
-  },
   "scripts": {
-    "parse:header": "node tests/parseHeader.js",
-    "parse:death": "node tests/playerDeath.js",
-    "parse:ticks": "node tests/parseTicks.js",
-    "dev": "npm-run-all -p parse:header parse:death parse:ticks",
+    "parse": "node src/run.js",
+    "parse:all": "node src/batch.js",
     "test": "node --test tests/unit/*.test.js"
   }
 }
