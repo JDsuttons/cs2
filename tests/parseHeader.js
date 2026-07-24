@@ -1,22 +1,16 @@
-const fs = require("fs")
-const { Helpers } = require('\\Work\\repos\\cs2\\helpers')
-const { demoFile, phFileName } =require ("../env.js")
+const { Helpers } = require("../helpers")
+const { demoFile, phFileName } = require("../env.js")
 
-var {parseHeader} = require('@laihoe/demoparser2');
+const { parseHeader } = require('@laihoe/demoparser2')
 
-const data = fs.readFileSync(demoFile)
+const helpers = new Helpers()
+const data = helpers.readDemoFile(demoFile)
 
-var helpers = new Helpers()
-let header = helpers.gameHeader()
-
+const header = helpers.gameHeader()
 const parsedContent = parseHeader(data)
 
-let content = [parsedContent].map(parsedContent => 
-    Object.values(parsedContent).join(",")
-  );
+const csvContent = header.join(",") + "\n" + helpers.buildRow(header, parsedContent)
 
-const csvContent = header + "\n" + content
-  
-fs.writeFileSync(`${phFileName}`,csvContent);
+helpers.writeCsv(phFileName, csvContent)
 
-console.log(csvContent)
+console.log(parsedContent.map_name)

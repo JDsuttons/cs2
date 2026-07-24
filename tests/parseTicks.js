@@ -1,22 +1,21 @@
-const fs = require("fs")
-const path = require("path");
-const directory = path.join(__dirname,'\\outputs');
-const { demoFile, ptFileName, mapName, mapHeader } =require ("../env.js")
+const { Helpers } = require("../helpers")
+const { demoFile, ptFileName } = require("../env.js")
 
-var {parseEvent, parseTicks, parseHeader} = require('@laihoe/demoparser2');
-const { Helpers } = require("/Work/repos/cs2/helpers.js");
+const { parseEvent, parseTicks, parseHeader } = require('@laihoe/demoparser2')
 
-const data = fs.readFileSync(demoFile)
+const helpers = new Helpers()
+const data = helpers.readDemoFile(demoFile)
 
-let gameEndTick = Math.max(...parseEvent(data,"round_end").map(x => x.tick))
-let fields = ["4k_rounds_total","ace_rounds_total","deaths_total","headshot_kills_total","kills_total","mvps","score","team_clan_name", "team_rounds_total",]
-let scoreboard = parseTicks(data, fields, [gameEndTick])
+const mapName = parseHeader(data).map_name
+const gameEndTick = Math.max(...parseEvent(data, "round_end").map(x => x.tick))
 
-let header = fields.join(",") +"," + mapHeader; 
-let content = scoreboard.map(scoreboard => 
-  Object.values(scoreboard).join(",")
-);
-const csvContent = header + "\n" + content.join("\n") +mapName
+const fields = ["4k_rounds_total", "ace_rounds_total", "deaths_total", "headshot_kills_total", "kills_total", "mvps", "score", "team_clan_name", "team_rounds_total"]
+const header = [...fields, "map_name"]
 
-fs.writeFileSync(`${ptFileName}`,csvContent);
-console.log(mapName)
+const scoreboard = parseTicks(data, fields, [gameEndTick])
+const content = scoreboard.map(row => helpers.buildRow(header, { ...row, map_name: mapName }))
+
+const csvContent = header.join(",") + "\n" + content.join("\n")
+
+helpers.writeCsv(ptFileName, csvContent)
+console.log(content)

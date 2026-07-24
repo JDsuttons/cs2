@@ -1,25 +1,21 @@
-const fs = require("fs")
-const path = require("path");
-const directory = path.join(__dirname,'\\outputs');
-const { Helpers } = require('\\Work\\repos\\cs2\\helpers')
-const { demoFile,pdFileName,mapName,mapHeader, } =require ("../env.js")
+const { Helpers } = require("../helpers")
+const { demoFile, pdFileName } = require("../env.js")
 
-var {parseEvent} = require('@laihoe/demoparser2');
-const { kill } = require("process");
+const { parseEvent, parseHeader } = require('@laihoe/demoparser2')
 
-const data = fs.readFileSync(demoFile)
+const helpers = new Helpers()
+const data = helpers.readDemoFile(demoFile)
 
-let kills = parseEvent(data, "player_death", ["active_weapon_name", "is_warmup_period", "total_rounds_played"])
+const mapName = parseHeader(data).map_name
 
-var helpers = new Helpers()
-let header = helpers.playerDeathsHeader()
+const kills = parseEvent(data, "player_death", ["active_weapon_name", "is_warmup_period", "total_rounds_played"])
 
-let content = kills.map(kills => 
-  Object.values(kills).join(",")
-);
+const header = helpers.playerDeathsHeader()
+const content = kills.map(kill => helpers.buildRow(header, { ...kill, map_name: mapName }))
 
-const csvContent = header + "\n" + content.join("\n")  
+const csvContent = header.join(",") + "\n" + content.join("\n")
 
-fs.writeFileSync(`${pdFileName}`,csvContent);
+helpers.writeCsv(pdFileName, csvContent)
 
-console.log(csvContent)
+console.log(kills)
+console.log(mapName)
