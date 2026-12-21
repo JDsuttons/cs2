@@ -29,3 +29,7 @@ All players in a demo are stored because stats need them. Chat, crosshair codes 
 ## 7. Map images stay out of the repo (2026-12-21)
 
 Radar images are Valve's assets. Load them from the user's CS2 install or a download script into `data/maps/`. Map coordinates (`pos_x`, `pos_y`, `scale`, level split heights) may be committed as small JSON.
+
+## 8. Duplicate demos are reported on every run, never stored twice (2026-12-21)
+
+A demo whose hash is already ingested under another file name prints `duplicate of <first file>` on every run, not `skipped`, so copies stay visible. The first file name seen (in sorted path order) is the one stored in `meta.json`. Each match folder is written to `.tmp-<hash>` and renamed into place; `meta.json` is written last, so a folder with `meta.json` is complete.

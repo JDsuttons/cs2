@@ -59,7 +59,7 @@ One row per player per round, at freeze end and at round end (`phase` column): `
 
 ## meta.json
 
-Demo file name, size and hash; `demoparser2` version; schema version; ingest time; header fields (`map_name`, `server_name`, `network_protocol`, `demo_version_name`); tick range of the live window; round count; input-field coverage; row count per table.
+Demo file name, size and hash; `demoparser2` version; schema version; ingest time; header fields (`map_name`, `server_name`, `network_protocol`, `demo_version_name`, `patch_version`; FACEIT headers have no `network_protocol`, so it is null for them); tick range of the live window; round count; input-field coverage; row count per table.
 
 ## Recipes
 

@@ -1,0 +1,20 @@
+[project]
+name = "cs2ingest"
+version = "0.1.0"
+description = "Parse CS2 demos into per-match Parquet files and a DuckDB catalogue"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # Pinned exactly: parser output changes between versions, and each match
+    # records the version it was parsed with (docs/decisions.md, 5).
+    "demoparser2==0.42.2",
+    "pandas>=2.2",
+    "pyarrow>=18",
+    "duckdb>=1.1",
+]
+
+[project.scripts]
+cs2 = "cs2ingest.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.15"]
+build-backend = "uv_build"
