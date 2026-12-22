@@ -7,7 +7,7 @@ from pathlib import Path
 
 # Bump when the files written for a match change shape or meaning. A match ingested
 # under another schema version is re-ingested.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 PARSER_PACKAGE = "demoparser2"
 

@@ -30,8 +30,18 @@ EVENT_TABLES = {
     "items": ITEM_EVENTS,
 }
 
-# Weapons whose damage counts as utility damage.
-UTILITY_WEAPONS = frozenset({"hegrenade", "inferno", "molotov"})
+# Utility damage: fire, and HE explosions. A grenade that hits a player in flight deals
+# 1 damage under its own weapon name; the game counts that in damage_total but not in
+# utility_damage_total. An HE's explosion damage lands on its hegrenade_detonate tick, so
+# an HE hit on any other tick is an impact. molotov and incgrenade hits are always
+# impacts: their fire hurts as "inferno".
+FIRE_WEAPONS = frozenset({"inferno"})
+HE_WEAPON = "hegrenade"
+GRENADE_WEAPONS = frozenset(
+    {"hegrenade", "molotov", "incgrenade", "flashbang", "smokegrenade", "decoy"}
+)
+# Weapons whose damage can come after the thrower died.
+BOT_SAFE_WEAPONS = GRENADE_WEAPONS | FIRE_WEAPONS
 
 DROPPED_COLUMNS = frozenset(
     {
@@ -109,12 +119,22 @@ def _blinds(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+# The most health a player can have: the cap for a killing hit when nothing else is known.
+MAX_HEALTH = 100
+
+
 def capped_damage(damage: pd.DataFrame, ticks: pd.DataFrame) -> pd.Series:
     """`dmg_health` limited to the health the victim had left.
 
-    The victim's health is read on the tick before the hit. Hits on one victim in the
-    same tick are applied in event order and share what is left. Rows must be in the
-    parser's event order within a tick.
+    `damage` needs `round` and the event's `health` (after the hit), in the parser's event
+    order within a tick. A hit that leaves the victim alive cannot overkill, so it counts
+    in full. A killing hit is limited to the victim's `health` on the tick before, with
+    hits on one victim in the same tick sharing what is left. When the tick data has no
+    living victim (a player the parser cannot name, or a player whose own pawn is dead
+    because they are controlling a bot), it is limited to the victim's health after their
+    previous hit that round, or failing that to MAX_HEALTH. Victims with neither Steam ID
+    nor name are bots that replaced a disconnected player, absent from the tick data:
+    within a round they are taken as one player.
     """
     if damage.empty:
         return pd.Series(dtype="Int64", index=damage.index)
@@ -129,9 +149,7 @@ def capped_damage(damage: pd.DataFrame, ticks: pd.DataFrame) -> pd.Series:
     keyed["_row"] = np.arange(len(keyed))
     merged = keyed.merge(health, on=["_before", "user_steamid"], how="left").sort_values("_row")
     dmg = merged["dmg_health"].to_numpy(dtype=np.int64)
-    # Without a recorded health (should not happen) fall back to the raw damage.
     start = merged["_health"].to_numpy(dtype=np.float64)
-    start = np.where(np.isnan(start), dmg, start)
     # Damage already dealt to the same victim earlier in the same tick.
     earlier = (
         merged.assign(_dmg=dmg)
@@ -140,16 +158,52 @@ def capped_damage(damage: pd.DataFrame, ticks: pd.DataFrame) -> pd.Series:
         .to_numpy()
         - dmg
     )
-    # Applying hits one by one leaves max(health - earlier raw damage, 0) for the next hit:
-    # once health reaches 0 every later hit in the tick gets 0.
-    remaining = np.maximum(start - earlier, 0)
-    capped = np.minimum(dmg, remaining).astype(np.int64)
-    return pd.Series(capped, index=damage.index, dtype="Int64")
+    # Applying hits one by one leaves max(health - earlier raw damage, 0) for the next hit.
+    from_ticks = np.minimum(dmg, np.maximum(np.nan_to_num(start) - earlier, 0))
+
+    after = damage["health"].astype("Float64").to_numpy(dtype=np.float64, na_value=np.nan)
+    victim = damage["user_steamid"].astype("string")
+    if "user_name" in damage:
+        victim = victim.fillna("name:" + damage["user_name"].astype("string"))
+    victim = victim.fillna("unnamed")
+    previous = (
+        pd.Series(after, index=damage.index)
+        .groupby([victim, damage["round"]], dropna=False, sort=False)
+        .shift(1)
+        .to_numpy(dtype=np.float64, copy=True)
+    )
+    from_previous = np.minimum(dmg, np.where(previous > 0, previous, MAX_HEALTH))
+
+    kills = ~(after > 0)  # a missing health counts as a kill: capped, never inflated
+    living = start > 0
+    capped = np.where(~kills, dmg, np.where(living, from_ticks, from_previous))
+    return pd.Series(capped.astype(np.int64), index=damage.index, dtype="Int64")
 
 
-def _damage(df: pd.DataFrame, ticks: pd.DataFrame) -> pd.DataFrame:
+def grenade_impacts(damage: pd.DataFrame, he_detonations: pd.DataFrame | None) -> pd.Series:
+    """Hits by a grenade in flight rather than by its explosion or fire."""
+    weapon = damage["weapon"].astype("string")
+    exploded = pd.Series(False, index=damage.index)
+    if he_detonations is not None and not he_detonations.empty:
+        keys = set(
+            zip(
+                he_detonations["tick"].astype("int64"),
+                he_detonations["user_steamid"].astype("string"),
+                strict=True,
+            )
+        )
+        pairs = zip(damage["tick"].astype("int64"), damage["attacker_steamid"], strict=True)
+        exploded = pd.Series([(t, a) in keys for t, a in pairs], index=damage.index)
+    impact = weapon.isin(GRENADE_WEAPONS).fillna(False) & ~((weapon == HE_WEAPON) & exploded)
+    return impact.astype(bool)
+
+
+def _damage(df: pd.DataFrame, ticks: pd.DataFrame, events: dict[str, pd.DataFrame]) -> pd.DataFrame:
     df["dmg_health_capped"] = capped_damage(df, ticks)
-    df["is_utility"] = df["weapon"].isin(UTILITY_WEAPONS).fillna(False).astype(bool)
+    df["is_grenade_impact"] = grenade_impacts(df, events.get("hegrenade_detonate"))
+    weapon = df["weapon"].astype("string")
+    is_explosion_or_fire = (weapon == HE_WEAPON) | weapon.isin(FIRE_WEAPONS)
+    df["is_utility"] = (is_explosion_or_fire.fillna(False) & ~df["is_grenade_impact"]).astype(bool)
     df["team_damage"] = _same_team(df)
     df["self_damage"] = _self(df)
     return df
@@ -184,11 +238,11 @@ def build_event_tables(
     tables = {}
     for table, sources in EVENT_TABLES.items():
         df = _normalise(_concat(events, sources, with_kind=len(sources) > 1))
-        if table == "damage":
-            # Capped before the window filter, from the full event order.
-            df = _damage(df, ticks) if not df.empty else df
         located = index.locate(df["tick"])
         df = df.assign(round=located["round"], round_seconds=located["round_seconds"])
+        if table == "damage" and not df.empty:
+            # Capped before the window filter, from the full event order.
+            df = _damage(df, ticks, events)
         df = df[df["round"].notna()].reset_index(drop=True)
         if not df.empty:
             if table == "kills":
@@ -200,7 +254,60 @@ def build_event_tables(
         df.insert(0, "match_id", pd.Series([match_id] * len(df), dtype="string"))
         rest = [c for c in df.columns if c not in COMMON_COLUMNS]
         tables[table] = df[COMMON_COLUMNS + rest]
+    deaths = live_deaths(tables["kills"])
+    for table, roles in BOT_CONTROL_ROLES.items():
+        df = tables[table]
+        for role in roles:
+            df[f"{role}_controls_bot"] = controls_bot(df, role, deaths)
     return tables
+
+
+# Bot takeover: after dying, a player can take control of a bot teammate. Events then
+# carry the player's own Steam ID, but the scoreboard does not credit them with what the
+# bot does, or with the bot's death. Flagged on these tables and roles.
+BOT_CONTROL_ROLES = {
+    "kills": ["attacker", "user"],
+    "damage": ["attacker", "user"],
+    "shots": ["user"],
+}
+
+
+def live_deaths(kills: pd.DataFrame) -> dict[tuple[str, int], list[int]]:
+    """Each player's death ticks per round, after freeze end. A death in freeze time (a
+    `world` death during a pause, say) is followed by a respawn, not a bot."""
+    if kills.empty or "user_steamid" not in kills:
+        return {}
+    live = kills[kills["user_steamid"].notna() & (kills["round_seconds"] >= 0).fillna(False)]
+    grouped = live.groupby(["user_steamid", "round"])["tick"]
+    return {(str(s), int(r)): sorted(int(t) for t in ts) for (s, r), ts in grouped}
+
+
+def controls_bot(
+    df: pd.DataFrame, role: str, deaths: dict[tuple[str, int], list[int]]
+) -> pd.Series:
+    """The role's player is controlling a bot: the event is after their first live death in
+    the round and at or before their second. With no second death, only gun and knife
+    events count: a dead player's grenade still burns and explodes as their own."""
+    column = f"{role}_steamid"
+    if df.empty or column not in df:
+        return pd.Series(False, index=df.index, dtype=bool)
+    weapons = (
+        df["weapon"].astype("string").str.removeprefix("weapon_")
+        if "weapon" in df
+        else pd.Series(pd.NA, index=df.index, dtype="string")
+    )
+    flags = []
+    for steamid, rnd, tick, weapon in zip(
+        df[column], df["round"], df["tick"], weapons, strict=True
+    ):
+        ticks = deaths.get((str(steamid), int(rnd))) if not pd.isna(steamid) else None
+        if not ticks or tick <= ticks[0]:
+            flags.append(False)
+        elif len(ticks) > 1:
+            flags.append(tick <= ticks[1])
+        else:
+            flags.append(pd.isna(weapon) or weapon not in BOT_SAFE_WEAPONS)
+    return pd.Series(flags, index=df.index, dtype=bool)
 
 
 def raw_event_counts(events: dict[str, pd.DataFrame]) -> dict[str, int]:

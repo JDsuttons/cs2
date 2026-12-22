@@ -13,6 +13,7 @@ import pytest
 from conftest import REPO_ROOT
 from cs2ingest.build import build_match
 from cs2ingest.parse import parse_demo
+from cs2ingest.scoreboard import compare, stats_from_events
 from synthetic import regulation_and_overtime_swaps
 
 pytestmark = pytest.mark.sample
@@ -70,6 +71,18 @@ def test_rounds_agree_with_parser_score(name: str) -> None:
     assert swaps == {s for s in regulation_and_overtime_swaps(n) if s < n}
 
     _check_ticket_04_tables(output, n)
+    _check_scoreboard(output)
+
+
+def _check_scoreboard(output) -> None:
+    """Ticket 05: every player's six stats equal the game's totals."""
+    game = output.tables["scoreboard"]
+    ours = stats_from_events(
+        output.tables["kills"], output.tables["damage"], until_tick=int(game["tick"].max())
+    )
+    report = compare(game, ours)
+    diffs = report[report["difference"] != 0]
+    assert diffs.empty, diffs.to_string()
 
 
 def _check_ticket_04_tables(output, n: int) -> None:

@@ -15,7 +15,8 @@ from synthetic import (
 )
 
 WINNERS = regulation_winners(set(range(1, 7)) | set(range(8, 12)), 15)
-A1, A2, B1, B2 = TEAM_A[0], TEAM_A[1], TEAM_B[0], TEAM_B[1]  # A is CT for rounds 1-12
+A1, A2, A3 = TEAM_A[:3]  # CT for rounds 1-12
+B1, B2, B3 = TEAM_B[:3]
 
 
 def tables_of(parsed):
@@ -63,7 +64,8 @@ def parsed():
 
 class TestCappedDamage:
     def frame(self, rows):
-        return pd.DataFrame(rows).astype({"user_steamid": "string"})
+        df = pd.DataFrame(rows).astype({"user_steamid": "string"})
+        return df.assign(round=1)
 
     def health(self, rows):
         return pd.DataFrame(rows, columns=["tick", "steamid", "health"]).astype(
@@ -89,9 +91,31 @@ class TestCappedDamage:
         health = self.health([(9, A1, 50), (9, A2, 100)])
         assert capped_damage(damage, health).tolist() == [50, 60]
 
-    def test_missing_health_falls_back_to_raw_damage(self) -> None:
-        damage = self.frame([hurt(10, B1, A1, 80, 0)])
-        assert capped_damage(damage, self.health([])).tolist() == [80]
+    def test_killing_hit_with_no_health_known_is_capped_at_100(self) -> None:
+        damage = self.frame([hurt(10, B1, A1, 80, 0), hurt(20, B1, A2, 137, 0)])
+        assert capped_damage(damage, self.health([])).tolist() == [80, 100]
+
+    def test_a_hit_that_leaves_the_victim_alive_counts_in_full(self) -> None:
+        # The victim's own tick row is dead (they are controlling a bot): still counted.
+        damage = self.frame([hurt(10, B1, A1, 34, 66)])
+        assert capped_damage(damage, self.health([(9, A1, 0)])).tolist() == [34]
+
+    def test_killing_hit_without_a_living_tick_row_uses_the_previous_hit(self) -> None:
+        damage = self.frame(
+            [hurt(10, B1, A1, 34, 66), hurt(20, B1, A1, 34, 32), hurt(30, B1, A1, 88, 0)]
+        )
+        health = self.health([(9, A1, 0), (19, A1, 0), (29, A1, 0)])
+        assert capped_damage(damage, health).tolist() == [34, 34, 32]
+
+    def test_previous_hits_are_per_round(self) -> None:
+        damage = self.frame([hurt(10, B1, A1, 40, 60), hurt(2000, B1, A1, 120, 0)])
+        damage["round"] = [1, 2]
+        assert capped_damage(damage, self.health([])).tolist() == [40, 100]
+
+    def test_unnamed_victims_in_a_round_are_one_bot(self) -> None:
+        damage = self.frame([hurt(10, B1, None, 96, 4), hurt(20, B2, None, 137, 0)])
+        damage["user_name"] = pd.array([None, None], dtype="string")
+        assert capped_damage(damage, self.health([])).tolist() == [96, 4]
 
 
 def test_tables_keep_live_window_rows_with_common_columns_first(parsed) -> None:
@@ -173,10 +197,35 @@ def test_damage_columns(parsed) -> None:
             hurt(freeze + 30, A1, B2, 10, 90, weapon="ak47"),
         ],
     )
+    add_event(
+        parsed, "hegrenade_detonate", [{"tick": freeze + 10, "user_steamid": A1, "entityid": 7}]
+    )
     damage = tables_of(parsed)["damage"]
     assert damage["dmg_health_capped"].tolist() == [30, 10, 10]
     assert damage["is_utility"].tolist() == [True, True, False]
+    assert damage["is_grenade_impact"].tolist() == [False, False, False]
     assert damage["team_damage"].tolist() == [False, True, False]
+
+
+def test_grenade_impacts_are_not_utility_damage(parsed) -> None:
+    _, freeze, _ = round_ticks(parsed, 1)
+    add_event(
+        parsed,
+        "player_hurt",
+        [
+            hurt(freeze + 5, A1, B1, 1, 99, weapon="hegrenade"),  # in flight, before it goes off
+            hurt(freeze + 40, A1, B1, 20, 79, weapon="hegrenade"),  # the explosion
+            hurt(freeze + 50, A2, B2, 1, 99, weapon="molotov"),  # a molotov hitting a player
+            hurt(freeze + 60, A2, B2, 8, 91, weapon="inferno"),  # its fire
+            hurt(freeze + 70, A1, B2, 1, 90, weapon="flashbang"),
+        ],
+    )
+    add_event(
+        parsed, "hegrenade_detonate", [{"tick": freeze + 40, "user_steamid": A1, "entityid": 7}]
+    )
+    damage = tables_of(parsed)["damage"]
+    assert damage["is_grenade_impact"].tolist() == [True, False, True, False, True]
+    assert damage["is_utility"].tolist() == [False, True, False, True, False]
 
 
 def test_bomb_site_letters(parsed) -> None:
@@ -220,8 +269,8 @@ class TestScoreboardStats:
             [
                 kill(freeze + 10, A1, B1, headshot=True, assister=A2),
                 kill(freeze + 20, A1, B2),
-                kill(freeze + 30, A1, A2),  # team kill: costs A1 a kill
-                kill(freeze + 40, B1, B1),  # suicide: a death, no kill
+                kill(freeze + 30, A1, A2),  # team kill: neither adds nor takes away a kill
+                kill(freeze + 40, B3, B3),  # suicide: a death, no kill
             ],
         )
         add_event(
@@ -233,11 +282,14 @@ class TestScoreboardStats:
                 hurt(freeze + 7, B1, B1, 5, 55),  # self damage: not counted
             ],
         )
+        add_event(
+            parsed, "hegrenade_detonate", [{"tick": freeze + 5, "user_steamid": A1, "entityid": 7}]
+        )
         tables = tables_of(parsed)
         stats = stats_from_events(tables["kills"], tables["damage"])
 
         assert stats.loc[A1].to_dict() == {
-            "kills": 1,
+            "kills": 2,
             "deaths": 0,
             "assists": 0,
             "headshot_kills": 1,
@@ -246,8 +298,76 @@ class TestScoreboardStats:
         }
         assert stats.loc[A2, "assists"] == 1
         assert stats.loc[A2, "deaths"] == 1
-        assert stats.loc[B1, "deaths"] == 2
-        assert stats.loc[B1, "kills"] == 0
+        assert stats.loc[B1, "deaths"] == 1
+        assert stats.loc[B3, "deaths"] == 1
+        assert stats.loc[B3, "kills"] == 0
+
+    def test_bomb_deaths_and_teammate_assists_are_not_counted(self, parsed) -> None:
+        _, freeze, _ = round_ticks(parsed, 1)
+        add_event(
+            parsed,
+            "player_death",
+            [
+                kill(freeze + 10, None, A1, weapon="planted_c4"),
+                # B2 is on the victim's team: the game gives no assist.
+                kill(freeze + 20, A2, B1, assister=B2),
+            ],
+        )
+        tables = tables_of(parsed)
+        stats = stats_from_events(tables["kills"], tables["damage"])
+        assert A1 not in stats.index or stats.loc[A1, "deaths"] == 0
+        assert B2 not in stats.index or stats.loc[B2, "assists"] == 0
+        assert stats.loc[B1, "deaths"] == 1
+
+    def test_bot_takeover_is_not_credited(self, parsed) -> None:
+        _, freeze, _ = round_ticks(parsed, 2)
+        add_event(
+            parsed,
+            "player_death",
+            [
+                kill(freeze + 10, A1, B1),  # B1 dies, then takes over a bot
+                kill(freeze + 20, B1, A2),  # the bot's kill
+                kill(freeze + 30, A1, B1),  # the bot's death
+            ],
+        )
+        add_event(
+            parsed,
+            "player_hurt",
+            [
+                hurt(freeze + 15, B1, A2, 30, 70),  # the bot's damage
+                hurt(freeze + 25, A1, B1, 34, 66),  # damage to the bot counts for A1
+            ],
+        )
+        tables = tables_of(parsed)
+        kills = tables["kills"]
+        assert kills["user_controls_bot"].tolist() == [False, False, True]
+        assert kills["attacker_controls_bot"].tolist() == [False, True, False]
+        assert tables["damage"]["attacker_controls_bot"].tolist() == [True, False]
+        stats = stats_from_events(kills, tables["damage"])
+        assert stats.loc[B1, ["kills", "deaths", "damage"]].tolist() == [0, 1, 0]
+        assert stats.loc[A1, ["kills", "damage"]].tolist() == [2, 34]
+
+    def test_grenades_and_freeze_time_deaths_do_not_start_bot_control(self, parsed) -> None:
+        _, freeze, _ = round_ticks(parsed, 2)
+        add_event(
+            parsed,
+            "player_death",
+            [
+                kill(freeze - 50, B1, B1, weapon="world"),  # in freeze time: respawns
+                kill(freeze + 10, B1, A1),
+                kill(freeze + 20, A2, B2),
+                kill(freeze + 30, B2, A3, weapon="hegrenade"),  # B2's grenade, after death
+            ],
+        )
+        kills = tables_of(parsed)["kills"]
+        assert not kills["attacker_controls_bot"].any()
+        assert not kills["user_controls_bot"].any()
+
+    def test_events_after_the_scoreboard_tick_are_left_out(self, parsed) -> None:
+        _, _, end = round_ticks(parsed, 15)
+        add_event(parsed, "player_death", [kill(end + 30, A1, A1, weapon="world")])
+        tables = tables_of(parsed)
+        assert stats_from_events(tables["kills"], tables["damage"], until_tick=end).empty
 
     def test_compare_against_game_scoreboard(self, parsed) -> None:
         window = live_window(parsed.events)

@@ -60,7 +60,7 @@ Request all of these in one `parse_events` call with `player=["X","Y","Z","team_
 
 Every event table keeps all the parser's columns, minus `total_rounds_played` (replaced by `round`) and the skin and item-ownership fields `weapon_itemid`, `weapon_fauxitemid`, `weapon_originalowner_xuid` and `ispainted`. Tables with several source events have a `kind` column holding the event name. Rows outside the live window are dropped; `meta.json` records the row counts before the filter (`event_counts_raw`). Also added: `team_damage` and `self_damage` on `damage`; on `bomb`, the event's `site` becomes `site_entity` and `site` holds the letter, taken from the planter's place for plants and from the round's plant for defuses and explosions.
 
-**Bot takeover.** A dead player can take control of a bot (seen on `g048-INF` and `g056-NUKE`, after a teammate disconnected). Events credit the bot's shots and kills to the player, who then dies twice in one round, while the player's own tick rows stay dead; the bot pawn's state is on the bot's row. So a shot fired on or after its shooter's death in that round has no `user_yaw`, `user_pitch` or `user_speed` (2.6% of shots on `g056-NUKE`, none on `g011-ANC`), nor does a shot whose event names no shooter. Ticket 05's scoreboard check should look at these rounds.
+**Bot takeover.** A dead player can take control of a bot (seen on `g048-INF` and `g056-NUKE`, after a teammate disconnected). Events credit the bot's shots and kills to the player, who then dies twice in one round, while the player's own tick rows stay dead; the bot pawn's state is on the bot's row. So a shot fired on or after its shooter's death in that round has no `user_yaw`, `user_pitch` or `user_speed` (2.6% of shots on `g056-NUKE`, none on `g011-ANC`), nor does a shot whose event names no shooter. These rows are flagged `user_controls_bot`; see the recipe below for how the scoreboard treats them.
 
 On `g011-ANC` the live window keeps 106 kills, 426 damage, 2,603 shots, 145 blinds, 359 utility, 79 bomb and 5,423 item rows.
 
@@ -94,11 +94,21 @@ Demo file name, size and hash; `demoparser2` version; schema version; ingest tim
 
 ## Recipes
 
-**Capped damage.** `player_hurt` counts overkill: summed raw it was 21% above the scoreboard. For each hit, take the victim's `health` from `ticks` on the tick before; when several hits land on the victim in the same tick (20 rows on the fixture), apply them in event order and share the remaining health between them. Count only enemy hits inside the live window. This matched `damage_total` exactly for all 10 players.
+**Capped damage.** `player_hurt` counts overkill: summed raw it was 21% above the scoreboard. A hit that leaves the victim alive (the event's `health`, after the hit, above 0) cannot overkill and counts in full. A killing hit is limited to the victim's `health` from the tick data on the tick before; when several hits land on the victim in the same tick (20 rows on the fixture), apply them in event order and share the remaining health between them. When the tick data has no living victim (a player the parser cannot name, or one controlling a bot, whose own pawn is dead), limit it to the victim's health after their previous hit that round, or failing that to 100. A victim with neither Steam ID nor name is a bot that replaced a disconnected player: it is absent from the tick data, so within a round all such victims are taken as one player (this made the last 5 damage differences in the sample exact). Count only enemy hits inside the live window.
 
-**Utility damage.** Capped damage where `weapon` is `hegrenade`, `inferno` or `molotov`. Matched `utility_damage_total` to within 1 point per player; find and fix the remaining point.
+**Utility damage.** Capped damage from HE explosions and fire (`weapon` `inferno`), leaving out grenade impacts. A grenade that hits a player in flight deals 1 damage under its own weapon name (`hegrenade`, `molotov`, `flashbang`...): the game counts it in `damage_total` but not in `utility_damage_total`. An HE's explosion damage lands on the thrower's `hegrenade_detonate` tick, so an `hegrenade` hit on any other tick is an impact; `molotov` and `incgrenade` hits are always impacts, as their fire hurts as `inferno`. `damage` flags them in `is_grenade_impact`. Counting the impacts made 4 players on `g011-ANC` 1 point high (3 HE and 1 molotov impact); without them all 10 match.
 
-**Kills.** Enemy kills inside the live window, minus team kills. Deaths include suicides and world deaths inside the window. Assists are `assister_steamid` on any kill in the window. All four matched the scoreboard exactly.
+**Reading the game's totals.** `utility_damage_total` (unlike `damage_total`) is not updated until after the round ends: at a `round_end` tick it can still read the value from before that round. Compare round by round at the next round's freeze end, and the match total at the last live `round_end`, where it has caught up on every demo checked.
+
+**Kills.** Enemy kills inside the live window. A team kill neither adds nor takes away a kill: the one team kill in the sample (an HE on `g053-DD2`) left the killer's `kills_total` unchanged.
+
+**Deaths.** Every death inside the window, suicides and world deaths included, except deaths to the bomb (`weapon` `planted_c4`): the game does not count those, for CTs or for Ts caught by their own bomb (11 deaths on 6 sample demos).
+
+**Assists.** `assister_steamid` on a kill, unless the assister is on the victim's team: the parser names a teammate of the victim when they damaged their own teammate, and the game gives no assist for it (3 on the sample).
+
+**Bot takeover.** After dying, a player can take control of a bot teammate (on `g048-INF`, `g056-NUKE` and `g072-anu` in the sample, after a teammate disconnected). Events carry the player's own Steam ID, but the scoreboard credits them with none of the bot's kills, headshots or damage, nor with the bot's death; damage dealt to the bot counts for whoever dealt it. `kills`, `damage` and `shots` flag these rows in `attacker_controls_bot` and `user_controls_bot`: the event comes after the player's first death in the round and at or before their second. With no second death, only gun and knife events are flagged, because a dead player's grenade still burns and explodes as their own. Deaths in freeze time do not count as a first death: a player who dies then (a `world` death during a pause on `g037-ANC` and `g068-anu`) respawns.
+
+**The scoreboard's tick.** The totals are read at the last live `round_end`. Events after it but inside the window (a `world` death before the win panel on `g048-INF`) are not on it, so the check counts events up to that tick only.
 
 ## Not captured by default
 
