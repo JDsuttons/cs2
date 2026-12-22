@@ -21,10 +21,10 @@ STATS = {
 assert set(STATS.values()) == set(SCOREBOARD_FIELDS)
 
 
-def game_scoreboard(sampled_ticks: pd.DataFrame, rounds: pd.DataFrame) -> pd.DataFrame:
+def game_scoreboard(ticks: pd.DataFrame, rounds: pd.DataFrame) -> pd.DataFrame:
     """One row per player on T or CT at the last live round_end, with the game's totals."""
     last_end = int(rounds["end_tick"].iloc[-1])
-    at = sampled_ticks[(sampled_ticks["tick"] == last_end) & sampled_ticks["team_num"].isin([2, 3])]
+    at = ticks[(ticks["tick"] == last_end) & ticks["team_num"].isin([2, 3])]
     out = at[["steamid", "name", "team_num", *SCOREBOARD_FIELDS]].copy()
     out["steamid"] = out["steamid"].astype("string")
     out["name"] = out["name"].astype("string")

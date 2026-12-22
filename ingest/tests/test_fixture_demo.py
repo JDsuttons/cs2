@@ -113,3 +113,61 @@ def test_event_stats_match_the_scoreboard(ingested: tuple[dict, Path]) -> None:
     # Known gap: utility damage is up to 1 point high for some players; ticket 05 fixes it.
     utility = report[report["stat"] == "utility_damage"]
     assert utility["difference"].abs().max() <= 1, utility.to_string()
+
+
+def test_ticks_table(ingested: tuple[dict, Path]) -> None:
+    meta, folder = ingested
+    # docs/data-capture.md: 622,396 alive player-ticks; within a few if the window moves.
+    assert abs(meta["row_counts"]["ticks"] - 622_396) <= 5
+    size_mb = (folder / "ticks.parquet").stat().st_size / 2**20
+    assert size_mb < 20, f"ticks.parquet is {size_mb:.1f} MB"
+    ticks = pd.read_parquet(folder / "ticks.parquet", columns=["round", "is_alive", "steamid"])
+    assert ticks["round"].notna().all() and ticks["is_alive"].all()
+    assert ticks["steamid"].nunique() == 10
+
+
+def test_input_coverage_and_logged_checks(ingested: tuple[dict, Path]) -> None:
+    meta, _ = ingested
+    coverage = meta["input_coverage"]
+    assert coverage["rows"] == meta["row_counts"]["ticks"]
+    assert all(f["non_null"] == 1.0 for f in coverage["fields"].values())
+    # Logged, not enforced (ticket 04): only that they are recorded.
+    assert meta["checks"]["ground_speed"]["max_ground_speed"] > 0
+    assert meta["ingest_stats"]["seconds"] > 0
+    assert meta["ingest_stats"]["peak_memory_mb"] > 0
+
+
+def test_grenades(ingested: tuple[dict, Path]) -> None:
+    meta, folder = ingested
+    assert meta["row_counts"]["grenades"] == 145_956
+    throws = pd.read_parquet(folder / "grenade_throws.parquet")
+    assert throws.groupby("grenade").size().to_dict() == {
+        "decoy": 3,
+        "flash": 78,
+        "he": 58,
+        "molotov": 55,
+        "smoke": 65,
+    }
+    # Every smoke, flash, HE and decoy goes off; 49 molotovs caught fire (49 startburns).
+    linked = throws["detonation"].notna().groupby(throws["grenade"]).sum().to_dict()
+    assert linked == {"decoy": 3, "flash": 78, "he": 58, "molotov": 49, "smoke": 65}
+    assert (throws["land_tick"] >= throws["tick"]).all()
+
+
+def test_economy(ingested: tuple[dict, Path]) -> None:
+    meta, folder = ingested
+    assert meta["row_counts"]["economy"] == 300
+    eco = pd.read_parquet(folder / "economy.parquet")
+    assert eco.groupby(["round", "phase"]).size().eq(10).all()
+    assert eco["buy_type"].notna().all()
+    # Everyone holds something at freeze end; the dead hold nothing at round end.
+    freeze = eco[eco["phase"] == "freeze_end"]
+    assert freeze["inventory"].map(len).gt(0).all()
+
+
+def test_shots_have_the_shooters_aim_and_speed(ingested: tuple[dict, Path]) -> None:
+    _, folder = ingested
+    shots = pd.read_parquet(folder / "shots.parquet")
+    state = shots[["user_yaw", "user_pitch", "user_speed"]]
+    assert state.notna().all(axis=1).mean() > 0.99
+    assert shots["user_speed"].max() < 300

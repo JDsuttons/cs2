@@ -16,7 +16,7 @@ G011_WINNERS = regulation_winners(set(range(1, 7)) | set(range(8, 12)), 15)
 
 def rounds_of(parsed):
     window = live_window(parsed.events)
-    return window, build_rounds(parsed.events, parsed.sampled_ticks, window)
+    return window, build_rounds(parsed.events, parsed.key_ticks, window)
 
 
 def test_knife_round_is_dropped_and_rounds_number_from_1() -> None:
@@ -106,7 +106,7 @@ def test_overtime_numbers_and_swaps_like_g009() -> None:
     assert swaps == [12, 27, 33]
     final = rounds.iloc[-1]
     assert final["t_score"] + final["ct_score"] == 36
-    assert parser_final_score(parsed.sampled_ticks, rounds) == {
+    assert parser_final_score(parsed.key_ticks, rounds) == {
         "T": int(final["t_score"]),
         "CT": int(final["ct_score"]),
     }
@@ -115,14 +115,14 @@ def test_overtime_numbers_and_swaps_like_g009() -> None:
 def test_score_matches_parser_team_rounds_total() -> None:
     parsed = synthetic_match(G011_WINNERS)
     _, rounds = rounds_of(parsed)
-    assert parser_final_score(parsed.sampled_ticks, rounds) == {"T": 13, "CT": 2}
+    assert parser_final_score(parsed.key_ticks, rounds) == {"T": 13, "CT": 2}
 
 
 def test_parser_score_missing_is_none() -> None:
     parsed = synthetic_match(G011_WINNERS)
-    parsed.sampled_ticks["team_rounds_total"] = pd.NA
+    parsed.key_ticks["team_rounds_total"] = pd.NA
     _, rounds = rounds_of(parsed)
-    assert parser_final_score(parsed.sampled_ticks, rounds) == {"T": None, "CT": None}
+    assert parser_final_score(parsed.key_ticks, rounds) == {"T": None, "CT": None}
 
 
 def test_duplicate_round_end_is_counted_once() -> None:

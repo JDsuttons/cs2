@@ -38,9 +38,12 @@ def _ingest(paths: list[Path]) -> int:
 
 def _print_result(result: Result) -> None:
     match = result.match_id[:12] if result.match_id else "-" * 12
-    print(
-        f"{result.path.name:<24} {match}  {result.describe()}  ({result.seconds:.1f}s)", flush=True
-    )
+    stats = [f"{result.seconds:.1f}s"]
+    if result.peak_memory_mb is not None:
+        stats.append(f"peak {result.peak_memory_mb / 1024:.2f} GB")
+    if result.max_ground_speed is not None:
+        stats.append(f"max ground speed {result.max_ground_speed:.0f}")
+    print(f"{result.path.name:<24} {match}  {result.describe()}  ({', '.join(stats)})", flush=True)
 
 
 def _summary(results: list[Result], seconds: float) -> str:

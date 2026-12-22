@@ -19,6 +19,7 @@ from pathlib import Path
 from cs2ingest.build import MatchOutput, build_match
 from cs2ingest.config import PARSER_PACKAGE, Versions
 from cs2ingest.hashing import sha256_file
+from cs2ingest.memory import PeakMemory
 from cs2ingest.parse import ParsedDemo, parse_demo
 
 DEMO_SUFFIX = ".dem"
@@ -54,6 +55,10 @@ class Result:
     # File name of the earlier copy for DUPLICATE, the reason for FAIL.
     detail: str | None = None
     seconds: float = 0.0
+    # For OK: peak process memory while the demo was parsed and written, and the fastest
+    # ground speed in it (a sanity check, see cs2ingest.ticks).
+    peak_memory_mb: float | None = None
+    max_ground_speed: float | None = None
 
     def describe(self) -> str:
         if self.status is Status.DUPLICATE:
@@ -138,6 +143,7 @@ def build_meta(
     header: dict[str, str],
     output: MatchOutput,
     ingested_at: datetime,
+    ingest_stats: dict | None = None,
 ) -> dict:
     return {
         "match_id": match_id,
@@ -153,9 +159,10 @@ def build_meta(
         "header": {field: header.get(field) for field in META_HEADER_FIELDS},
         "live_window": None,
         "round_count": None,
-        # Filled in by ticket 04 (ticks).
         "input_coverage": None,
         **output.meta,
+        # Seconds to parse and build, and peak process memory, up to writing meta.json.
+        "ingest_stats": ingest_stats,
         "row_counts": {name: len(df) for name, df in output.tables.items()},
     }
 
@@ -166,24 +173,33 @@ def write_match(
     matches_dir: Path,
     versions: Versions,
     parse: DemoParse,
-) -> None:
-    """Parse one demo and write its match folder atomically."""
+) -> dict:
+    """Parse one demo and write its match folder atomically. Returns its meta.json."""
     tmp = matches_dir / f"{TMP_PREFIX}{match_id}"
     if tmp.exists():
         shutil.rmtree(tmp)
     tmp.mkdir(parents=True)
     try:
-        parsed = parse(path)
-        output = build_match(parsed, match_id)
-        for name, df in output.tables.items():
-            df.to_parquet(tmp / f"{name}.parquet", index=False, compression="zstd")
-        meta = build_meta(path, match_id, versions, parsed.header, output, datetime.now(UTC))
+        with PeakMemory() as memory:
+            start = time.perf_counter()
+            parsed = parse(path)
+            header = parsed.header
+            output = build_match(parsed, match_id)
+            del parsed  # the raw tick table is the largest object: free it before writing
+            for name, df in output.tables.items():
+                df.to_parquet(tmp / f"{name}.parquet", index=False, compression="zstd")
+            stats = {
+                "seconds": round(time.perf_counter() - start, 1),
+                "peak_memory_mb": round(memory.peak_mb),
+            }
+        meta = build_meta(path, match_id, versions, header, output, datetime.now(UTC), stats)
         # meta.json last: its presence marks a complete folder.
         (tmp / META_FILE).write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
         _move_into_place(tmp, matches_dir / match_id)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
+    return meta
 
 
 def _move_into_place(tmp: Path, final: Path) -> None:
@@ -275,10 +291,18 @@ def run_ingest(
                 path, match_id, seen_this_run, load_meta(matches_dir / match_id), versions
             )
             seen_this_run.setdefault(match_id, path)
+            meta = {}
             if decision.status is Status.OK:
-                write_match(path, match_id, matches_dir, versions, parse)
+                meta = write_match(path, match_id, matches_dir, versions, parse)
+            speed = meta.get("checks", {}).get("ground_speed", {})
             result = Result(
-                path, decision.status, match_id, decision.detail, time.perf_counter() - start
+                path,
+                decision.status,
+                match_id,
+                decision.detail,
+                time.perf_counter() - start,
+                peak_memory_mb=(meta.get("ingest_stats") or {}).get("peak_memory_mb"),
+                max_ground_speed=speed.get("max_ground_speed"),
             )
         except (KeyboardInterrupt, SystemExit):
             raise

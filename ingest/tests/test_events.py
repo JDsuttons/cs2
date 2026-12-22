@@ -20,9 +20,9 @@ A1, A2, B1, B2 = TEAM_A[0], TEAM_A[1], TEAM_B[0], TEAM_B[1]  # A is CT for round
 
 def tables_of(parsed):
     window = live_window(parsed.events)
-    rounds = build_rounds(parsed.events, parsed.sampled_ticks, window)
+    rounds = build_rounds(parsed.events, parsed.key_ticks, window)
     index = RoundIndex(rounds, window)
-    return build_event_tables(parsed.events, parsed.sampled_ticks, rounds, index, "m1")
+    return build_event_tables(parsed.events, parsed.key_ticks, rounds, index, "m1")
 
 
 def kill(tick, attacker, victim, **extra):
@@ -251,9 +251,9 @@ class TestScoreboardStats:
 
     def test_compare_against_game_scoreboard(self, parsed) -> None:
         window = live_window(parsed.events)
-        rounds = build_rounds(parsed.events, parsed.sampled_ticks, window)
+        rounds = build_rounds(parsed.events, parsed.key_ticks, window)
         last_end = int(rounds["end_tick"].iloc[-1])
-        st = parsed.sampled_ticks
+        st = parsed.key_ticks
         st.loc[(st["tick"] == last_end) & (st["steamid"] == A1), "kills_total"] = 2
         game = game_scoreboard(st, rounds)
         assert len(game) == 10
