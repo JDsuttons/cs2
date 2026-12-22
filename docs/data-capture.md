@@ -22,7 +22,9 @@ Every table carries `match_id` (SHA-256 of the demo file), `round` (live round n
 
 ## ticks
 
-One row per live player per tick inside the live window (alive players only; dead players add rows with no information). Measured: 622,396 rows, about 17 MB of Parquet with zstd, 6 s to parse.
+One row per live player per tick inside the live window (alive players only; dead players add rows with no information). On `g011-ANC`: 622,398 rows, 9.1 MB of Parquet with zstd.
+
+Columns: `match_id`, `round`, `tick`, `round_seconds`, `steamid`, `name`, then the fields below in order. Stored compactly: `X` `Y` `Z` and the velocities rounded to 0.1 units, `yaw` `pitch` and the `usercmd_viewangle_*` and aim-punch angles to 0.01 degrees, all float32; small nullable integers (some demos leave gaps); `aim_punch_angle` split into `aim_punch_x`, `aim_punch_y` and `aim_punch_z` (pitch, yaw, roll); `approximate_spotted_by` as a list of Steam IDs as text.
 
 | Group | Fields |
 | --- | --- |
@@ -35,20 +37,22 @@ One row per live player per tick inside the live window (alive players only; dea
 
 Notes:
 
+- **Reading ticks** (decision 12): each `parse_ticks` call passes over the whole file (about 2 s on `g011-ANC`, more for bigger files) however few ticks it asks for, and its peak memory grows with the ticks it returns (about 15 MB per 1,000 ticks). One call over a 36-round match peaked at 4.5 GB, so the window is read in equal chunks of at most 50,000 ticks, each cut down to alive players with compact types before the next is read. Every player's team, score, health, scoreboard and money fields are kept only at the key ticks: freeze ends, round ends, and the tick before each `player_hurt`.
 - **Velocity** is only valid when consecutive ticks are requested. Sampled every 8th tick it read 2,000 against a true maximum of 250. Derive speed from positions on consecutive ticks if you ever sample.
-- **Input fields** were present for every alive player on every tick of the fixture. Record their coverage per match in `meta.json`; other demo sources may lack them.
+- **Speed check** (logged in `meta.json` under `checks`, not enforced): horizontal speed from positions on consecutive ticks of one player in one round, skipping ticks in the air, read before rounding (rounding to 0.1 units moves a one-tick speed by up to 9 units/s). The fastest was 250 on `g011-ANC` and 250 to 252 on 12 of the 15 sample demos; the other three had 2 ticks each over 260 (272, 277, 366), all one-tick jumps in position with the game's velocity spiking on the same tick: recording jitter, not running speed.
+- **Input fields** were present for every alive player on every tick of the fixture and of the sample. `meta.json` records their coverage per match (`input_coverage`): the share of alive player-ticks where each is present and where it is non-zero; other demo sources may lack them.
 - **`approximate_spotted_by`** is the game's own approximation. Treat it as a hint until checked against line of sight.
 - **Steam IDs** come back as numbers from tick data and as text from events. Convert to text at ingest.
 
 ## Event tables
 
-Request all of these in one `parse_events` call with `player=["X","Y","Z","team_num","last_place_name"]` and `other=["total_rounds_played"]`. Each separate parser call rereads the file (about 0.5 s).
+Request all of these in one `parse_events` call with `player=["X","Y","Z","team_num","last_place_name"]` and `other=["total_rounds_played"]`. Each separate parser call passes over the whole file (about 2 s on the fixture; decision 12).
 
 | Table | Source events | Notes | Count |
 | --- | --- | --- | --- |
 | `kills` | `player_death` | Weapon is `weapon` (not `weapon_killed_by`). Keep `headshot`, `penetrated`, `thrusmoke`, `attackerblind`, `attackerinair`, `noscope`, `assistedflash`, `distance`, `hitgroup`, `wipe`. Flag `team_kill` and `suicide` | 115 |
 | `damage` | `player_hurt` | `health` is after the hit. Add `dmg_health_capped` (recipe below) and `is_utility` | 445 |
-| `shots` | `weapon_fire` | Add the shooter's `yaw`, `pitch` and speed from `ticks` (ticket 04: needs consecutive ticks) | 2,628 |
+| `shots` | `weapon_fire` | Adds the shooter's `user_yaw`, `user_pitch` and `user_speed` (horizontal, from the game's velocity) on the shot's tick, from `ticks` | 2,628 |
 | `blinds` | `player_blind` | `blind_duration` in seconds. Flag `team_flash` and `self_flash` | 145 |
 | `utility` | `smokegrenade_detonate` `smokegrenade_expired` `flashbang_detonate` `hegrenade_detonate` `inferno_startburn` `inferno_expire` `decoy_detonate` | One table, `kind` column, `entityid` links start and end | 359 |
 | `bomb` | `bomb_beginplant` `bomb_planted` `bomb_begindefuse` `bomb_defused` `bomb_exploded` `bomb_dropped` `bomb_pickup` | Take the site letter from the planter's `last_place_name` (`BombsiteA` or `BombsiteB`); the event's `site` is an entity ID | 82 |
@@ -56,23 +60,37 @@ Request all of these in one `parse_events` call with `player=["X","Y","Z","team_
 
 Every event table keeps all the parser's columns, minus `total_rounds_played` (replaced by `round`) and the skin and item-ownership fields `weapon_itemid`, `weapon_fauxitemid`, `weapon_originalowner_xuid` and `ispainted`. Tables with several source events have a `kind` column holding the event name. Rows outside the live window are dropped; `meta.json` records the row counts before the filter (`event_counts_raw`). Also added: `team_damage` and `self_damage` on `damage`; on `bomb`, the event's `site` becomes `site_entity` and `site` holds the letter, taken from the planter's place for plants and from the round's plant for defuses and explosions.
 
+**Bot takeover.** A dead player can take control of a bot (seen on `g048-INF` and `g056-NUKE`, after a teammate disconnected). Events credit the bot's shots and kills to the player, who then dies twice in one round, while the player's own tick rows stay dead; the bot pawn's state is on the bot's row. So a shot fired on or after its shooter's death in that round has no `user_yaw`, `user_pitch` or `user_speed` (2.6% of shots on `g056-NUKE`, none on `g011-ANC`), nor does a shot whose event names no shooter. Ticket 05's scoreboard check should look at these rounds.
+
 On `g011-ANC` the live window keeps 106 kills, 426 damage, 2,603 shots, 145 blinds, 359 utility, 79 bomb and 5,423 item rows.
 
 ## scoreboard
 
-The game's own `kills_total`, `deaths_total`, `assists_total`, `headshot_kills_total`, `damage_total` and `utility_damage_total` per player at the last live `round_end` tick: the ground truth for the checks (CLAUDE.md). Read in the same `parse_ticks` call as the round boundaries and the health before each hit.
+The game's own `kills_total`, `deaths_total`, `assists_total`, `headshot_kills_total`, `damage_total` and `utility_damage_total` per player at the last live `round_end` tick: the ground truth for the checks (CLAUDE.md). Read from the tick data's key-tick rows, with the round boundaries and the health before each hit.
 
 ## grenades
 
-From `parse_grenades()`: one row per grenade per tick in flight. Of 1,049,373 rows returned, only 145,956 have a position; drop the rest. Keep `grenade_type`, `grenade_entity_id`, thrower `steamid`, `x` `y` `z`. The first and last rows per entity give throw and landing points; link to `utility` detonations by entity id and tick.
+From `parse_grenades()`: one row per grenade per tick in flight. Of 1,049,373 rows returned on `g011-ANC`, only 145,956 have a position; the rest are dropped. None fall outside the live window.
+
+`grenades` (flight paths): `match_id`, `round`, `tick`, `round_seconds`, `throw_id`, `grenade` (`smoke`, `he`, `flash`, `molotov` or `decoy`; molotov and incendiary share a class), `grenade_type` (the parser's class name), `grenade_entity_id`, `thrower_steamid`, `thrower_name`, `x` `y` `z` (0.1 units, float32).
+
+`grenade_throws` (one row per throw): the same identity columns with `tick` as the throw tick, `throw_x/y/z` (first row), `land_tick` and `land_x/y/z`, `last_tick`, `path_rows`, and the linked `detonation` (event name), `detonation_tick` and `detonation_x/y/z`.
+
+- **Throws:** entity ids are reused within a match (158 ids for 259 throws on the fixture), so a throw is a run of rows of one entity and one thrower with no gap over 32 ticks. A flight's rows can skip up to 5 ticks (most of all on `g080-anc`, where splitting at every gap cut smokes into pieces); a reused id comes back after 64 ticks or more. `throw_id` numbers throws by throw tick.
+- **Landing** is where the grenade comes to rest: the first row from which it stays at its final position (within 0.05 units). Smokes and HEs keep reporting their resting position long after they go off (about 1,400 and 320 ticks), so the last row is not the landing. A grenade still moving on its last row, such as a flash going off in the air, lands on that row.
+- **Detonation:** the `smokegrenade_detonate`, `hegrenade_detonate`, `flashbang_detonate` or `decoy_detonate` with the same entity id between the throw and 2 ticks after the last row. A molotov's fire is a new entity, so `inferno_startburn` is linked by thrower instead, 1 tick after the last row. On `g011-ANC` every smoke, HE, flash and decoy links, and 49 of 55 molotovs (the other 6 never caught fire: there are 49 `inferno_startburn` events). Landing and detonation points usually agree exactly, and at most about 23 units apart; a molotov's fire can start up to about 130 units from where the projectile stopped.
 
 ## economy
 
-One row per player per round, at freeze end and at round end (`phase` column): `balance`, `start_balance`, `cash_spent_this_round`, `current_equip_value`, `round_start_equip_value`, `inventory`, `armor_value`, `has_helmet`, `has_defuser`, `ping`. Add `buy_type` (eco, force, full) from team equipment value, with thresholds in the constants file.
+One row per player per round at freeze end and at round end (`phase` column): `match_id`, `round`, `phase`, `tick`, `steamid`, `name`, `team_num`, `side`, `balance`, `start_balance`, `cash_spent_this_round`, `current_equip_value`, `round_start_equip_value`, `armor_value`, `has_helmet`, `has_defuser`, `ping`, `inventory` (list of item names), `team_equip_value` and `buy_type`. 300 rows on `g011-ANC`.
+
+- **`buy_type`** is the team's, from the sum of its players' `current_equip_value` at freeze end, on both phases' rows: `eco` below `ECO_MAX_TEAM_EQUIP_VALUE` (5,000), `full` from `FULL_BUY_MIN_TEAM_EQUIP_VALUE` (20,000), `force` in between (`cs2ingest.constants`, decision 13). Pistol rounds come out as `eco` (about 4,500 a team); tell them apart by round number.
+- **`inventory`** is read in a `parse_ticks` call of its own at the snapshot ticks only (decision 12). Players who died hold nothing at round end.
+- `start_balance` equalled `balance` at freeze end on every row of the sample: it is not the money the round started with.
 
 ## meta.json
 
-Demo file name, size and hash; `demoparser2` version; schema version; ingest time; header fields (`map_name`, `server_name`, `network_protocol`, `demo_version_name`, `patch_version`; FACEIT headers have no `network_protocol`, so it is null for them); live window (`start_tick`, `end_tick`, and which event set each: `begin_new_match` or demo start, `cs_win_panel_match` or the last `round_end`); round count; final score per side with the parser's `team_rounds_total` beside it; input-field coverage; row count per table.
+Demo file name, size and hash; `demoparser2` version; schema version; ingest time; header fields (`map_name`, `server_name`, `network_protocol`, `demo_version_name`, `patch_version`; FACEIT headers have no `network_protocol`, so it is null for them); live window (`start_tick`, `end_tick`, and which event set each: `begin_new_match` or demo start, `cs_win_panel_match` or the last `round_end`); round count; final score per side with the parser's `team_rounds_total` beside it; event counts before the window filter; input-field coverage; sanity checks (`checks.ground_speed`); `ingest_stats` (seconds to parse and build, and the process's peak memory); row count per table.
 
 ## Recipes
 

@@ -45,3 +45,12 @@ Sides per round come from where most of round 1's CT players stand at each freez
 ## 11. The game's scoreboard is stored per match (2026-12-22)
 
 `scoreboard.parquet` keeps the game's `*_total` fields for each player at the last live `round_end`. The scoreboard check (ticket 05) then runs from stored files, with no need to parse every demo again, and the ground truth stays next to the tables it checks. It costs ten rows per match.
+
+## 12. Tick data is read in chunks, inventory at snapshot ticks only (2026-12-22)
+
+Each `parse_ticks` call passes over the whole demo whatever ticks it asks for (about 2 s on `g011-ANC`, 4 to 5 s on a 36-round demo), and its peak memory grows with the ticks it returns (about 15 MB per 1,000 ticks with every tick field). One call over the live window peaked at 1.9 GB on the 15-round fixture and 4.5 GB on a 36-round match. So the window is read in the fewest equal chunks of at most 50,000 ticks, and each chunk is cut down to the alive players' fields, with compact types, before the next is read; every player's team, score, health, scoreboard and money fields are kept only at round boundaries and the tick before each hit. `inventory`, a list per player per tick, would add about 400 MB to every call, so it is read in a call of its own at the 2 snapshot ticks per round, which takes under half a second. Splitting by fields instead of ticks was measured and costs the same per call. Result on the sample: 1.0 GB and 12 s for `g011-ANC`, at most 2.1 GB, and 12 to 53 s depending on match length (a 36-round match cannot finish in 20 s: one pass over its ticks alone takes about 17 s). This replaces "one `parse_ticks` call for tick data".
+
+## 13. Buy types from team equipment value (2026-12-22)
+
+`buy_type` is the team's, from the sum of its players' `current_equip_value` at freeze end: eco below 5,000, full from 20,000, force in between (`ECO_MAX_TEAM_EQUIP_VALUE` and `FULL_BUY_MIN_TEAM_EQUIP_VALUE` in `cs2ingest.constants`). 20,000 is a rifle, armour and some utility for all five; below 5,000 is pistols and little else. These are our choices, not the game's. Pistol rounds come out as eco (about 4,500 a team) and are told apart by round number, not by a fourth type.
+

@@ -10,6 +10,7 @@ dependencies = [
     "pandas>=2.2",
     "pyarrow>=18",
     "duckdb>=1.1",
+    "psutil>=6",
 ]
 
 [project.scripts]

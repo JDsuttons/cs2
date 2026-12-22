@@ -33,5 +33,5 @@ The game's own scoreboard fields (`kills_total`, `deaths_total`, `assists_total`
 
 - The fixture demo is `demos/g011-ANC.dem`. Integration tests skip with a clear message when it is absent.
 - The user develops on Windows. Use `pathlib`, and keep commands runnable from PowerShell.
-- Parse a demo once per ingest: one `parse_events` call for all events, one `parse_ticks` call for tick data. Each parser call rereads the whole file.
-- Ingest uses about 1.6 GB of memory per demo. Run at most two demos in parallel on a typical machine.
+- Parse a demo once per ingest: one `parse_events` call for all events, one `parse_grenades` call, and tick data in chunks of at most 50,000 ticks plus one small `inventory` call (decision 12). Each parser call passes over the whole file, so don't add calls lightly.
+- Ingest peaks at about 1 GB for a 15-round demo and up to about 2 GB for a long overtime match. Run at most two demos in parallel on a typical machine.

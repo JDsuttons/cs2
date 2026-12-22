@@ -109,7 +109,7 @@ def _blinds(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def capped_damage(damage: pd.DataFrame, sampled_ticks: pd.DataFrame) -> pd.Series:
+def capped_damage(damage: pd.DataFrame, ticks: pd.DataFrame) -> pd.Series:
     """`dmg_health` limited to the health the victim had left.
 
     The victim's health is read on the tick before the hit. Hits on one victim in the
@@ -119,7 +119,7 @@ def capped_damage(damage: pd.DataFrame, sampled_ticks: pd.DataFrame) -> pd.Serie
     if damage.empty:
         return pd.Series(dtype="Int64", index=damage.index)
     health = (
-        sampled_ticks[["tick", "steamid", "health"]]
+        ticks[["tick", "steamid", "health"]]
         .dropna()
         .drop_duplicates(["tick", "steamid"])
         .rename(columns={"tick": "_before", "steamid": "user_steamid", "health": "_health"})
@@ -147,8 +147,8 @@ def capped_damage(damage: pd.DataFrame, sampled_ticks: pd.DataFrame) -> pd.Serie
     return pd.Series(capped, index=damage.index, dtype="Int64")
 
 
-def _damage(df: pd.DataFrame, sampled_ticks: pd.DataFrame) -> pd.DataFrame:
-    df["dmg_health_capped"] = capped_damage(df, sampled_ticks)
+def _damage(df: pd.DataFrame, ticks: pd.DataFrame) -> pd.DataFrame:
+    df["dmg_health_capped"] = capped_damage(df, ticks)
     df["is_utility"] = df["weapon"].isin(UTILITY_WEAPONS).fillna(False).astype(bool)
     df["team_damage"] = _same_team(df)
     df["self_damage"] = _self(df)
@@ -176,7 +176,7 @@ def _bomb(df: pd.DataFrame, rounds: pd.DataFrame) -> pd.DataFrame:
 
 def build_event_tables(
     events: dict[str, pd.DataFrame],
-    sampled_ticks: pd.DataFrame,
+    ticks: pd.DataFrame,
     rounds: pd.DataFrame,
     index: RoundIndex,
     match_id: str,
@@ -186,7 +186,7 @@ def build_event_tables(
         df = _normalise(_concat(events, sources, with_kind=len(sources) > 1))
         if table == "damage":
             # Capped before the window filter, from the full event order.
-            df = _damage(df, sampled_ticks) if not df.empty else df
+            df = _damage(df, ticks) if not df.empty else df
         located = index.locate(df["tick"])
         df = df.assign(round=located["round"], round_seconds=located["round_seconds"])
         df = df[df["round"].notna()].reset_index(drop=True)
