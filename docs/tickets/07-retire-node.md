@@ -4,7 +4,7 @@ Blocked by: 06
 
 ## Do
 
-Delete `src/`, `helpers.js`, `env.js`, `funcs.txt`, `tests/allevents.js`, `tests/unit/`, `package.json`, `package-lock.json` and `node_modules/` (`package.json` also lists `npm` itself as a dependency). Remove the old CSVs from `tests/outputs/`. Rewrite `README.md` for the new commands. Git history keeps the old code.
+Delete `src/`, `helpers.js`, `env.js`, `tests/unit/`, `package.json`, `package-lock.json` and `node_modules/` (`package.json` also lists `npm` itself as a dependency). Remove the old CSVs from `tests/outputs/`. Rewrite `README.md` for the new commands. Git history keeps the old code.
 
 ## Done when
 
