@@ -8,7 +8,7 @@ read at freeze-end and round-end ticks.
 
 import pandas as pd
 
-from cs2ingest.parse import ParsedDemo
+from cs2ingest.parse import SCOREBOARD_FIELDS, ParsedDemo
 
 ROUND_TICKS = 1000
 TEAM_A = [f"7656119800000000{i}" for i in range(5)]  # CT in round 1
@@ -67,6 +67,8 @@ def synthetic_match(
                         "team_num": 2 if side == "T" else 3,
                         "team_clan_name": CLANS[team],
                         "team_rounds_total": wins[team],
+                        "health": 100,
+                        **dict.fromkeys(SCOREBOARD_FIELDS, 0),
                     }
                 )
 
@@ -112,13 +114,53 @@ def synthetic_match(
         ev["cs_win_panel_match"].append({"tick": tick - ROUND_TICKS + 950})
 
     events = {name: pd.DataFrame(rows) for name, rows in ev.items() if rows}
-    team_ticks = pd.DataFrame(team_rows).astype({"steamid": "string"})
+    sampled_ticks = pd.DataFrame(team_rows).astype({"steamid": "string"})
     return ParsedDemo(
         header=header or {"map_name": "de_test", "patch_version": "14074"},
         events=events,
-        team_ticks=team_ticks,
+        sampled_ticks=sampled_ticks,
     )
 
 
 def regulation_winners(ct_rounds: set[int], total: int) -> list[str]:
     return ["CT" if r in ct_rounds else "T" for r in range(1, total + 1)]
+
+
+def side_of(parsed: ParsedDemo, steamid: str, tick: int) -> int:
+    """team_num of a player at the closest sampled tick at or before `tick` (else the first)."""
+    st = parsed.sampled_ticks
+    rows = st[st["steamid"] == steamid].sort_values("tick")
+    before = rows[rows["tick"] <= tick]
+    return int((before if len(before) else rows.iloc[:1])["team_num"].iloc[-1])
+
+
+def add_event(parsed: ParsedDemo, name: str, rows: list[dict]) -> None:
+    """Append rows to an event table, filling `*_team_num` from the sampled ticks."""
+    filled = []
+    for row in rows:
+        row = dict(row)
+        for role in ("user", "attacker", "assister"):
+            steamid = row.get(f"{role}_steamid")
+            if steamid is not None and f"{role}_team_num" not in row:
+                row[f"{role}_team_num"] = side_of(parsed, steamid, row["tick"])
+        filled.append(row)
+    new = pd.DataFrame(filled)
+    old = parsed.events.get(name)
+    parsed.events[name] = new if old is None else pd.concat([old, new], ignore_index=True)
+
+
+def set_health(parsed: ParsedDemo, steamid: str, tick: int, health: int) -> None:
+    """Record a player's health on one tick, as parse_ticks would for the tick before a hit."""
+    st = parsed.sampled_ticks
+    template = st[st["steamid"] == steamid].iloc[[0]].copy()
+    template["tick"] = tick
+    template["health"] = health
+    parsed.sampled_ticks = pd.concat([st, template], ignore_index=True)
+
+
+def round_ticks(parsed: ParsedDemo, live_round: int) -> tuple[int, int, int]:
+    """(start, freeze_end, end) ticks of a live round in a synthetic match."""
+    begins = parsed.events["begin_new_match"]["tick"].max()
+    starts = parsed.events["round_start"]["tick"]
+    start = int(starts[starts >= begins - 3].iloc[live_round - 1])
+    return start, start + 100, start + 800

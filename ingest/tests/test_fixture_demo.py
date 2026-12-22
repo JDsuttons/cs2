@@ -71,3 +71,45 @@ def test_final_score_matches_parser(ingested: tuple[dict, Path]) -> None:
         },
         "CT": {"team_clan_name": "team_Swinny1", "rounds_won": 2, "parser_team_rounds_total": 2},
     }
+
+
+# Rows per event table before the live-window filter (docs/data-capture.md, "Event tables").
+DOCUMENTED_RAW_COUNTS = {
+    "kills": 115,
+    "damage": 445,
+    "shots": 2628,
+    "blinds": 145,
+    "utility": 359,
+    "bomb": 82,
+}
+
+
+def test_raw_event_counts_match_data_capture(ingested: tuple[dict, Path]) -> None:
+    meta, _ = ingested
+    raw = meta["event_counts_raw"]
+    assert {k: raw[k] for k in DOCUMENTED_RAW_COUNTS} == DOCUMENTED_RAW_COUNTS
+    assert abs(raw["items"] - 5600) < 100  # "about 5,600"
+
+
+def test_every_kill_has_a_weapon(ingested: tuple[dict, Path]) -> None:
+    _, folder = ingested
+    kills = pd.read_parquet(folder / "kills.parquet")
+    assert len(kills) > 0
+    assert kills["weapon"].notna().all() and (kills["weapon"] != "").all()
+
+
+def test_event_stats_match_the_scoreboard(ingested: tuple[dict, Path]) -> None:
+    from cs2ingest.scoreboard import compare, stats_from_events
+
+    _, folder = ingested
+    kills = pd.read_parquet(folder / "kills.parquet")
+    damage = pd.read_parquet(folder / "damage.parquet")
+    game = pd.read_parquet(folder / "scoreboard.parquet")
+    report = compare(game, stats_from_events(kills, damage))
+
+    assert len(game) == 10
+    exact = report[report["stat"] != "utility_damage"]
+    assert (exact["difference"] == 0).all(), exact[exact["difference"] != 0].to_string()
+    # Known gap: utility damage is up to 1 point high for some players; ticket 05 fixes it.
+    utility = report[report["stat"] == "utility_damage"]
+    assert utility["difference"].abs().max() <= 1, utility.to_string()

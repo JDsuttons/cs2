@@ -92,7 +92,7 @@ def _first_in(ticks: np.ndarray, low: float, high: float) -> int | None:
 
 
 def build_rounds(
-    events: dict[str, pd.DataFrame], team_ticks: pd.DataFrame, window: LiveWindow
+    events: dict[str, pd.DataFrame], sampled_ticks: pd.DataFrame, window: LiveWindow
 ) -> pd.DataFrame:
     """One row per live round, columns ROUND_COLUMNS."""
     round_end = events.get("round_end")
@@ -142,7 +142,7 @@ def build_rounds(
     rounds = pd.DataFrame(rows)
     rounds["winner"] = [WINNER_SIDE.get(w) for w in ends["winner"]]
     rounds["reason"] = ends["reason"].astype("string") if "reason" in ends else pd.NA
-    rounds = rounds.join(_sides_and_score(rounds, team_ticks))
+    rounds = rounds.join(_sides_and_score(rounds, sampled_ticks))
     rounds["bomb_site"] = _bomb_sites(rounds, events.get("bomb_planted"))
     for col in ("freeze_end_tick", "cleanup_tick", "t_score", "ct_score"):
         rounds[col] = rounds[col].astype("Int64")
@@ -151,10 +151,10 @@ def build_rounds(
     return rounds[ROUND_COLUMNS]
 
 
-def _players_at(team_ticks: pd.DataFrame, tick: int | None) -> pd.DataFrame:
-    if tick is None or team_ticks.empty:
-        return team_ticks.iloc[0:0]
-    at = team_ticks[team_ticks["tick"] == tick]
+def _players_at(sampled_ticks: pd.DataFrame, tick: int | None) -> pd.DataFrame:
+    if tick is None or sampled_ticks.empty:
+        return sampled_ticks.iloc[0:0]
+    at = sampled_ticks[sampled_ticks["tick"] == tick]
     return at[at["team_num"].isin(TEAM_NUM_SIDE)]
 
 
@@ -164,20 +164,20 @@ def _clan(players: pd.DataFrame, team_num: int) -> str | None:
     return str(names.mode().iloc[0]) if len(names) else None
 
 
-def _sides_and_score(rounds: pd.DataFrame, team_ticks: pd.DataFrame) -> pd.DataFrame:
+def _sides_and_score(rounds: pd.DataFrame, sampled_ticks: pd.DataFrame) -> pd.DataFrame:
     """Each team's side per round, from its players' team_num at freeze end.
 
     Team A is the team on CT in round 1. Its side in a later round is where most of its
     round-1 players are, so halftime and overtime swaps need no rules, and a substitute
     joining later does not confuse it. Scores count winners, not team_rounds_total.
     """
-    first = _players_at(team_ticks, rounds.loc[0, "freeze_end_tick"])
+    first = _players_at(sampled_ticks, rounds.loc[0, "freeze_end_tick"])
     team_a = set(first.loc[first["team_num"] == 3, "steamid"])
     team_a_side = CT
     wins = {"A": 0, "B": 0}
     out = []
     for row in rounds.itertuples():
-        players = _players_at(team_ticks, row.freeze_end_tick)
+        players = _players_at(sampled_ticks, row.freeze_end_tick)
         on_a = players[players["steamid"].isin(team_a)]
         if len(on_a):
             team_a_side = TEAM_NUM_SIDE[int(on_a["team_num"].mode().iloc[0])]
@@ -211,9 +211,9 @@ def _bomb_sites(rounds: pd.DataFrame, planted: pd.DataFrame | None) -> list[str 
     return sites
 
 
-def parser_final_score(team_ticks: pd.DataFrame, rounds: pd.DataFrame) -> dict[str, int | None]:
+def parser_final_score(sampled_ticks: pd.DataFrame, rounds: pd.DataFrame) -> dict[str, int | None]:
     """The parser's own team_rounds_total per side at the last live round_end."""
-    at = _players_at(team_ticks, int(rounds["end_tick"].iloc[-1]))
+    at = _players_at(sampled_ticks, int(rounds["end_tick"].iloc[-1]))
     score: dict[str, int | None] = {}
     for team_num, side in TEAM_NUM_SIDE.items():
         totals = at.loc[at["team_num"] == team_num, "team_rounds_total"].dropna()

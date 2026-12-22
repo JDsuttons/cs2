@@ -8,7 +8,7 @@ from cs2ingest.parse import ParsedDemo
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_DEMO = REPO_ROOT / "demos" / "g011-ANC.dem"
 
-VERSIONS = Versions(parser="0.42.2", schema=2)
+VERSIONS = Versions(parser="0.42.2", schema=3)
 
 
 def fake_header(path: Path) -> dict[str, str]:

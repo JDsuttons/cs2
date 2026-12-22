@@ -41,3 +41,7 @@ Running a check over all 80 demos takes several minutes even without tick data, 
 ## 10. Teams are followed by their players, not by side-swap rules (2026-12-22)
 
 Sides per round come from where most of round 1's CT players stand at each freeze end, rather than from rules for halftime and overtime. Swap rules differ between match configurations and would need updating when they change; following players works for any. Scores are counted from round winners, and the parser's own `team_rounds_total` is stored beside them in `meta.json` as a check. Schema version 2 adds `rounds.parquet` and these `meta.json` fields.
+
+## 11. The game's scoreboard is stored per match (2026-12-22)
+
+`scoreboard.parquet` keeps the game's `*_total` fields for each player at the last live `round_end`. The scoreboard check (ticket 05) then runs from stored files, with no need to parse every demo again, and the ground truth stays next to the tables it checks. It costs ten rows per match.
