@@ -1,0 +1,33 @@
+[project]
+name = "cs2"
+version = "0.1.0"
+description = "CS2 demo platform: workspace root"
+requires-python = ">=3.12,<3.13"
+dependencies = ["cs2ingest"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["ingest"]
+
+[tool.uv.sources]
+cs2ingest = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["ingest/tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["node_modules", "demos", "data"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "PTH"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["cs2ingest", "conftest"]
