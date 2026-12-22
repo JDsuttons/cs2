@@ -1,23 +1,73 @@
-"""Integration test on the fixture demo. Skipped when demos/g011-ANC.dem is absent."""
+"""Integration tests on the fixture demo. Skipped when demos/g011-ANC.dem is absent."""
 
 import json
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from cs2ingest.config import current_versions
 from cs2ingest.ingest import Status, run_ingest
 
 
-def test_fixture_demo_ingests(fixture_demo: Path, tmp_path: Path) -> None:
-    data = tmp_path / "data"
-    [result] = run_ingest([fixture_demo], data, current_versions())
+@pytest.fixture(scope="module")
+def ingested(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, Path]:
+    from conftest import FIXTURE_DEMO
 
+    if not FIXTURE_DEMO.is_file():
+        pytest.skip(f"fixture demo not found at {FIXTURE_DEMO}; put g011-ANC.dem in demos/")
+    data = tmp_path_factory.mktemp("data")
+    [result] = run_ingest([FIXTURE_DEMO], data, current_versions())
     assert result.status is Status.OK, result.detail
     folder = data / "matches" / result.match_id
-    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    return json.loads((folder / "meta.json").read_text(encoding="utf-8")), folder
+
+
+def test_meta_and_header(ingested: tuple[dict, Path]) -> None:
+    meta, folder = ingested
     assert meta["parser_version"] == "0.42.2"
     assert meta["header"]["map_name"] == "de_ancient"
     assert meta["header"]["patch_version"] == "14074"
     header = pd.read_parquet(folder / "header.parquet")
     assert header.loc[0, "map_name"] == "de_ancient"
+
+
+def test_live_window_and_round_count(ingested: tuple[dict, Path]) -> None:
+    meta, _ = ingested
+    assert meta["live_window"] == {
+        "start_tick": 2786,
+        "end_tick": 85544,
+        "start_source": "begin_new_match",
+        "end_source": "cs_win_panel_match",
+    }
+    assert meta["round_count"] == 15
+    assert meta["row_counts"]["rounds"] == 15
+
+
+def test_rounds_match_the_ticket(ingested: tuple[dict, Path]) -> None:
+    _, folder = ingested
+    rounds = pd.read_parquet(folder / "rounds.parquet").set_index("round")
+
+    assert rounds.index.tolist() == list(range(1, 16))
+    ct_wins = [*range(1, 7), *range(8, 12)]
+    assert rounds["winner"].to_dict() == {r: "CT" if r in ct_wins else "T" for r in range(1, 16)}
+    # Sides swap after round 12.
+    assert set(rounds.loc[1:12, "ct_team_clan_name"]) == {"team_nikiminajh"}
+    assert set(rounds.loc[13:15, "t_team_clan_name"]) == {"team_nikiminajh"}
+    final = rounds.loc[15]
+    assert (final["t_team_clan_name"], final["t_score"]) == ("team_nikiminajh", 13)
+    assert (final["ct_team_clan_name"], final["ct_score"]) == ("team_Swinny1", 2)
+    assert rounds.loc[1, "start_tick"] == 2786
+    assert pd.isna(rounds.loc[15, "cleanup_tick"])
+
+
+def test_final_score_matches_parser(ingested: tuple[dict, Path]) -> None:
+    meta, _ = ingested
+    assert meta["final_score"] == {
+        "T": {
+            "team_clan_name": "team_nikiminajh",
+            "rounds_won": 13,
+            "parser_team_rounds_total": 13,
+        },
+        "CT": {"team_clan_name": "team_Swinny1", "rounds_won": 2, "parser_team_rounds_total": 2},
+    }

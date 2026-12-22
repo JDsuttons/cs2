@@ -16,10 +16,10 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 
-import pandas as pd
-
+from cs2ingest.build import MatchOutput, build_match
 from cs2ingest.config import PARSER_PACKAGE, Versions
 from cs2ingest.hashing import sha256_file
+from cs2ingest.parse import ParsedDemo, parse_demo
 
 DEMO_SUFFIX = ".dem"
 META_FILE = "meta.json"
@@ -36,7 +36,7 @@ META_HEADER_FIELDS = (
     "patch_version",
 )
 
-HeaderReader = Callable[[Path], dict[str, str]]
+DemoParse = Callable[[Path], ParsedDemo]
 
 
 class Status(StrEnum):
@@ -67,12 +67,6 @@ class Result:
 class Decision:
     status: Status
     detail: str | None = None
-
-
-def read_header(path: Path) -> dict[str, str]:
-    from demoparser2 import DemoParser
-
-    return DemoParser(str(path)).parse_header()
 
 
 def collect_demos(paths: Iterable[Path]) -> tuple[list[Path], list[Path]]:
@@ -138,7 +132,12 @@ def load_meta(match_dir: Path) -> dict | None:
 
 
 def build_meta(
-    path: Path, match_id: str, versions: Versions, header: dict[str, str], ingested_at: datetime
+    path: Path,
+    match_id: str,
+    versions: Versions,
+    header: dict[str, str],
+    output: MatchOutput,
+    ingested_at: datetime,
 ) -> dict:
     return {
         "match_id": match_id,
@@ -152,11 +151,12 @@ def build_meta(
             "sha256": match_id,
         },
         "header": {field: header.get(field) for field in META_HEADER_FIELDS},
-        # Filled in by later tickets (rounds, ticks).
         "live_window": None,
         "round_count": None,
+        # Filled in by ticket 04 (ticks).
         "input_coverage": None,
-        "row_counts": {"header": 1},
+        **output.meta,
+        "row_counts": {name: len(df) for name, df in output.tables.items()},
     }
 
 
@@ -165,7 +165,7 @@ def write_match(
     match_id: str,
     matches_dir: Path,
     versions: Versions,
-    read_header: HeaderReader,
+    parse: DemoParse,
 ) -> None:
     """Parse one demo and write its match folder atomically."""
     tmp = matches_dir / f"{TMP_PREFIX}{match_id}"
@@ -173,10 +173,11 @@ def write_match(
         shutil.rmtree(tmp)
     tmp.mkdir(parents=True)
     try:
-        header = read_header(path)
-        header_df = pd.DataFrame([{"match_id": match_id, **header}])
-        header_df.to_parquet(tmp / "header.parquet", index=False, compression="zstd")
-        meta = build_meta(path, match_id, versions, header, datetime.now(UTC))
+        parsed = parse(path)
+        output = build_match(parsed, match_id)
+        for name, df in output.tables.items():
+            df.to_parquet(tmp / f"{name}.parquet", index=False, compression="zstd")
+        meta = build_meta(path, match_id, versions, parsed.header, output, datetime.now(UTC))
         # meta.json last: its presence marks a complete folder.
         (tmp / META_FILE).write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
         _move_into_place(tmp, matches_dir / match_id)
@@ -243,7 +244,7 @@ def run_ingest(
     data_dir: Path,
     versions: Versions,
     *,
-    read_header: HeaderReader = read_header,
+    parse: DemoParse = parse_demo,
     on_result: Callable[[Result], None] | None = None,
 ) -> list[Result]:
     """Ingest every demo under `paths` into `data_dir`. Never stops on a bad demo."""
@@ -275,7 +276,7 @@ def run_ingest(
             )
             seen_this_run.setdefault(match_id, path)
             if decision.status is Status.OK:
-                write_match(path, match_id, matches_dir, versions, read_header)
+                write_match(path, match_id, matches_dir, versions, parse)
             result = Result(
                 path, decision.status, match_id, decision.detail, time.perf_counter() - start
             )

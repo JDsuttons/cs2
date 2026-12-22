@@ -7,7 +7,7 @@ from cs2ingest.ingest import Decision, Status, decide
 HASH = "a" * 64
 
 
-def meta(file_name: str = "g053-DD2.dem", parser: str = "0.42.2", schema: int = 1) -> dict:
+def meta(file_name: str = "g053-DD2.dem", parser: str = "0.42.2", schema: int = 2) -> dict:
     return {
         "parser_version": parser,
         "schema_version": schema,
@@ -25,12 +25,12 @@ def test_already_ingested_same_versions_is_skipped() -> None:
 
 
 def test_new_parser_version_is_reingested() -> None:
-    result = decide(Path("g053-DD2.dem"), HASH, {}, meta(), Versions("0.43.0", 1))
+    result = decide(Path("g053-DD2.dem"), HASH, {}, meta(), Versions("0.43.0", 2))
     assert result == Decision(Status.OK)
 
 
 def test_new_schema_version_is_reingested() -> None:
-    result = decide(Path("g053-DD2.dem"), HASH, {}, meta(), Versions("0.42.2", 2))
+    result = decide(Path("g053-DD2.dem"), HASH, {}, meta(), Versions("0.42.2", 3))
     assert result == Decision(Status.OK)
 
 

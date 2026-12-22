@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from conftest import VERSIONS, fake_header, write_demo
+from conftest import VERSIONS, fake_header, fake_parse, write_demo
 from cs2ingest import cli
 from cs2ingest.config import Versions
 from cs2ingest.hashing import sha256_file
@@ -16,10 +16,11 @@ from cs2ingest.ingest import (
     collect_demos,
     run_ingest,
 )
+from cs2ingest.parse import ParsedDemo
 
 
-def ingest(demos: Path, data: Path, versions: Versions = VERSIONS, read_header=fake_header):
-    return run_ingest([demos], data, versions, read_header=read_header)
+def ingest(demos: Path, data: Path, versions: Versions = VERSIONS, parse=fake_parse):
+    return run_ingest([demos], data, versions, parse=parse)
 
 
 def statuses(results) -> list[tuple[str, Status, str | None]]:
@@ -44,7 +45,7 @@ def test_new_demo_writes_meta_and_header(demos: Path, data: Path) -> None:
     assert meta["match_id"] == match_id
     assert meta["parser"] == "demoparser2"
     assert meta["parser_version"] == "0.42.2"
-    assert meta["schema_version"] == 1
+    assert meta["schema_version"] == 2
     assert meta["ingested_at"].endswith("Z")
     assert meta["demo"] == {"file_name": "g001-DD2.dem", "size_bytes": 8, "sha256": match_id}
     assert meta["header"] == {
@@ -54,7 +55,18 @@ def test_new_demo_writes_meta_and_header(demos: Path, data: Path) -> None:
         "demo_version_name": "valve_demo_2",
         "patch_version": "14074",
     }
-    assert meta["row_counts"] == {"header": 1}
+    assert meta["row_counts"] == {"header": 1, "rounds": 15}
+    assert meta["round_count"] == 15
+    assert meta["live_window"]["end_source"] == "cs_win_panel_match"
+    assert meta["final_score"]["T"] == {
+        "team_clan_name": "team_alpha",
+        "rounds_won": 13,
+        "parser_team_rounds_total": 13,
+    }
+
+    rounds = pd.read_parquet(folder / "rounds.parquet")
+    assert rounds["match_id"].unique().tolist() == [match_id]
+    assert rounds["round"].tolist() == list(range(1, 16))
 
     header = pd.read_parquet(folder / "header.parquet")
     assert header.to_dict("records") == [{"match_id": match_id, **fake_header(path)}]
@@ -68,10 +80,10 @@ def test_rerun_skips_everything(demos: Path, data: Path) -> None:
         p.name: (p / "meta.json").read_text(encoding="utf-8") for p in (data / "matches").iterdir()
     }
 
-    def must_not_parse(path: Path) -> dict[str, str]:
+    def must_not_parse(path: Path) -> ParsedDemo:
         raise AssertionError("skipped demos must not be parsed")
 
-    results = ingest(demos, data, read_header=must_not_parse)
+    results = ingest(demos, data, parse=must_not_parse)
 
     assert [r.status for r in results] == [Status.SKIPPED, Status.SKIPPED]
     meta_after = {
@@ -124,7 +136,7 @@ def test_new_parser_version_reingests_and_replaces_folder(demos: Path, data: Pat
     folder = data / "matches" / sha256_file(path)
     (folder / "stale.parquet").write_bytes(b"from the old version")
 
-    [result] = ingest(demos, data, versions=Versions("0.43.0", 1))
+    [result] = ingest(demos, data, versions=Versions("0.43.0", 2))
 
     assert result.status is Status.OK
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
@@ -137,12 +149,12 @@ def test_failed_demo_leaves_nothing_and_run_carries_on(demos: Path, data: Path) 
     write_demo(demos, "g001-BAD.dem", b"broken")
     good = write_demo(demos, "g002-MIR.dem", b"fine")
 
-    def header_or_fail(path: Path) -> dict[str, str]:
+    def parse_or_fail(path: Path) -> ParsedDemo:
         if path.name == "g001-BAD.dem":
             raise ValueError("Source2DemoParseError: demo is truncated")
-        return fake_header(path)
+        return fake_parse(path)
 
-    results = ingest(demos, data, read_header=header_or_fail)
+    results = ingest(demos, data, parse=parse_or_fail)
 
     assert [r.status for r in results] == [Status.FAIL, Status.OK]
     assert results[0].describe() == "FAIL ValueError: Source2DemoParseError: demo is truncated"
@@ -162,10 +174,10 @@ def test_failed_reingest_keeps_the_old_folder(demos: Path, data: Path) -> None:
     path = write_demo(demos, "g001-DD2.dem", b"demo one")
     ingest(demos, data)
 
-    def boom(path: Path) -> dict[str, str]:
+    def boom(path: Path) -> ParsedDemo:
         raise RuntimeError("parser broke")
 
-    [result] = ingest(demos, data, versions=Versions("0.43.0", 1), read_header=boom)
+    [result] = ingest(demos, data, versions=Versions("0.43.0", 2), parse=boom)
 
     assert result.status is Status.FAIL
     folder = data / "matches" / sha256_file(path)
@@ -180,27 +192,27 @@ def test_panics_from_the_parser_are_caught(demos: Path, data: Path) -> None:
     class PanicException(BaseException):  # what pyo3 raises on a Rust panic
         pass
 
-    def panic(path: Path) -> dict[str, str]:
+    def panic(path: Path) -> ParsedDemo:
         raise PanicException("index out of bounds")
 
-    [result] = ingest(demos, data, read_header=panic)
+    [result] = ingest(demos, data, parse=panic)
     assert result.status is Status.FAIL
 
 
 def test_keyboard_interrupt_is_not_swallowed(demos: Path, data: Path) -> None:
     write_demo(demos, "g001-DD2.dem", b"demo one")
 
-    def interrupt(path: Path) -> dict[str, str]:
+    def interrupt(path: Path) -> ParsedDemo:
         raise KeyboardInterrupt
 
     with pytest.raises(KeyboardInterrupt):
-        ingest(demos, data, read_header=interrupt)
+        ingest(demos, data, parse=interrupt)
     assert match_folders(data) == []
 
 
 def test_missing_path_is_reported_and_logged(tmp_path: Path, data: Path) -> None:
     missing = tmp_path / "nope.dem"
-    [result] = run_ingest([missing], data, VERSIONS, read_header=fake_header)
+    [result] = run_ingest([missing], data, VERSIONS, parse=fake_parse)
     assert result.status is Status.FAIL
     assert (data / ERRORS_FILE).is_file()
 
@@ -241,7 +253,7 @@ def test_cli_prints_a_line_per_demo_and_a_summary(
     write_demo(demos, "g054-ANC.dem", b"dust2 match")
     monkeypatch.setenv("CS2_DEMO_DIR", str(demos))
     monkeypatch.setenv("CS2_DATA_DIR", str(data))
-    monkeypatch.setattr(cli, "run_ingest", partial(run_ingest, read_header=fake_header))
+    monkeypatch.setattr(cli, "run_ingest", partial(run_ingest, parse=fake_parse))
 
     assert cli.main(["ingest"]) == 0
     out = capsys.readouterr().out.splitlines()

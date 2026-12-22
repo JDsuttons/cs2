@@ -13,7 +13,12 @@ Every table carries `match_id` (SHA-256 of the demo file), `round` (live round n
 - **Round boundaries:** start = `round_start`, live = `round_freeze_end`, end = `round_end`, cleanup = `round_officially_ended` (fires twice per round; deduplicate). Kills after `round_end` but before the next round (exit kills) belong to the round that just ended.
 - **Sides:** take each player's `team_num` (2 = T, 3 = CT) at the round's freeze end. Sides swap at half and in overtime.
 
-`rounds` table: `round`, start, freeze-end, end and cleanup ticks, `winner` (T or CT), `reason`, score after the round for each side, `team_clan_name` per side, and the bomb site if planted.
+`rounds` table: `match_id`, `round`, `start_tick`, `freeze_end_tick`, `end_tick`, `cleanup_tick` (null for the last round, which is never officially ended), `winner` (T or CT), `reason`, `t_score` and `ct_score` after the round, `t_team_clan_name` and `ct_team_clan_name`, and `bomb_site` (A or B) if planted.
+
+- **Round 1's start** is the window start: its `round_start` fires a few ticks before the last `begin_new_match` (2783 against 2786 on `g011-ANC`).
+- **Teams across halves:** the team on CT in round 1 is followed by its players' `team_num` at each freeze end, so halftime and overtime swaps need no rules. Overtime keeps sides into each new overtime and swaps at its halfway point: swaps after rounds 12, 27, 33 and so on (36 rounds on `g009-MIR`).
+- **Score** counts round winners. It matched the parser's `team_rounds_total` at the last live `round_end` on every demo in the sample, including `g048-INF` (4 to 13) and `g056-NUKE` (13 to 10), which were blank only in the old Node CSVs.
+- **Tick to round:** a round runs from its start tick to the tick before the next round's start, so exit kills stay with the round just ended. `cs2ingest.rounds.RoundIndex` maps any tick to `round` and `round_seconds`; ticks outside the live window get null.
 
 ## ticks
 
@@ -59,7 +64,7 @@ One row per player per round, at freeze end and at round end (`phase` column): `
 
 ## meta.json
 
-Demo file name, size and hash; `demoparser2` version; schema version; ingest time; header fields (`map_name`, `server_name`, `network_protocol`, `demo_version_name`, `patch_version`; FACEIT headers have no `network_protocol`, so it is null for them); tick range of the live window; round count; input-field coverage; row count per table.
+Demo file name, size and hash; `demoparser2` version; schema version; ingest time; header fields (`map_name`, `server_name`, `network_protocol`, `demo_version_name`, `patch_version`; FACEIT headers have no `network_protocol`, so it is null for them); live window (`start_tick`, `end_tick`, and which event set each: `begin_new_match` or demo start, `cs_win_panel_match` or the last `round_end`); round count; final score per side with the parser's `team_rounds_total` beside it; input-field coverage; row count per table.
 
 ## Recipes
 

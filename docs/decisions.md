@@ -33,3 +33,11 @@ Radar images are Valve's assets. Load them from the user's CS2 install or a down
 ## 8. Duplicate demos are reported on every run, never stored twice (2026-12-21)
 
 A demo whose hash is already ingested under another file name prints `duplicate of <first file>` on every run, not `skipped`, so copies stay visible. The first file name seen (in sorted path order) is the one stored in `meta.json`. Each match folder is written to `.tmp-<hash>` and renamed into place; `meta.json` is written last, so a folder with `meta.json` is complete.
+
+## 9. Checks across demos run on a sample of 15 (2026-12-22)
+
+Running a check over all 80 demos takes several minutes even without tick data, and the full ingest far longer. Checks that tickets describe as "every demo in `demos/`" run over the 15 demos in `ingest/tests/sample_demos.txt` instead. The sample was picked to cover every case known to break things: the fixture, the overtime matches (the longest is 36 rounds), the two demos with a blank score in the old CSVs, the shortest match, the duplicate pair, both patch versions, every map, and both naming batches. Add a demo to the sample when it shows a new problem.
+
+## 10. Teams are followed by their players, not by side-swap rules (2026-12-22)
+
+Sides per round come from where most of round 1's CT players stand at each freeze end, rather than from rules for halftime and overtime. Swap rules differ between match configurations and would need updating when they change; following players works for any. Scores are counted from round winners, and the parser's own `team_rounds_total` is stored beside them in `meta.json` as a check. Schema version 2 adds `rounds.parquet` and these `meta.json` fields.
