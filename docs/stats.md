@@ -8,12 +8,14 @@ Constants to start with: `TRADE_WINDOW_SECONDS = 5`, `FLASH_MIN_SECONDS = 1.0`, 
 
 | Stat | Definition |
 | --- | --- |
-| Kills | Enemy kills minus team kills |
-| Deaths | All deaths, suicides and world deaths included |
-| Assists | Times the player is `assister_steamid` on a kill |
+| Kills | Enemy kills; team kills neither add nor subtract |
+| Deaths | All deaths, suicides and world deaths included, except deaths to the bomb |
+| Assists | Times the player is `assister_steamid` on a kill, unless on the victim's team |
 | Headshot kills | Enemy kills with `headshot` |
 | Damage | Sum of capped damage to enemies |
-| Utility damage | Capped damage to enemies from HE grenades and fire |
+| Utility damage | Capped damage to enemies from HE explosions and fire, not grenade impacts |
+
+Nothing a player does while controlling a bot counts for them, and the bot's death is not theirs (`*_controls_bot`, docs/data-capture.md "Recipes"). `uv run cs2 check` compares all six with the game's totals for every ingested match and writes `data/check-report.csv`.
 
 ## Built on top
 

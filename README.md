@@ -8,6 +8,7 @@ Needs [uv](https://docs.astral.sh/uv/). From the repo root, in PowerShell:
 uv sync
 uv run cs2 ingest                 # every demo in CS2_DEMO_DIR, else demos/
 uv run cs2 ingest demos\g011-ANC.dem other\folder
+uv run cs2 check                  # event stats against the game's scoreboard -> data/check-report.csv
 uv run pytest
 uv run pytest -m sample           # checks across the 15 demos in ingest/tests/sample_demos.txt (about 7 min)
 uv run ruff check

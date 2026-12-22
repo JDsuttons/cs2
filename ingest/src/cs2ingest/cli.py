@@ -7,7 +7,12 @@ from collections import Counter
 from pathlib import Path
 
 from cs2ingest import config
+from cs2ingest.check import REPORT_FILE, CheckResult, run_check
 from cs2ingest.ingest import Result, Status, run_ingest
+from cs2ingest.scoreboard import STATS
+
+# Differences listed on screen; the report has them all.
+MAX_LISTED = 25
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -20,10 +25,52 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="demo files or folders (default: CS2_DEMO_DIR, else demos/)",
     )
+    commands.add_parser(
+        "check", help=f"compare event stats with the game's scoreboard, write data/{REPORT_FILE}"
+    )
     args = parser.parse_args(argv)
     if args.command == "ingest":
         return _ingest(args.paths or [config.demo_dir()])
+    if args.command == "check":
+        return _check()
     return 2
+
+
+def _check() -> int:
+    data_dir = config.data_dir()
+    result = run_check(data_dir, config.current_versions())
+    print(_check_summary(result, data_dir / REPORT_FILE))
+    return 1 if len(result.differences) else 0
+
+
+def _check_summary(result: CheckResult, report_path: Path) -> str:
+    report, diffs = result.report, result.differences
+    lines = [
+        f"check -> {report_path}",
+        f"{report['match_id'].nunique()} matches, "
+        f"{report[['match_id', 'steamid']].drop_duplicates().shape[0]} players: "
+        f"{len(diffs)} differences",
+    ]
+    if len(diffs):
+        per_stat = diffs.groupby("stat").agg(rows=("stat", "size"), matches=("match_id", "nunique"))
+        for stat in STATS:
+            if stat in per_stat.index:
+                row = per_stat.loc[stat]
+                lines.append(f"  {stat:<15} {row['rows']} in {row['matches']} matches")
+        lines.append("")
+        lines.append(
+            f"{'demo':<16} {'player':<20} {'stat':<15} {'ours':>6} {'game':>6} {'diff':>5}"
+        )
+        for row in diffs.head(MAX_LISTED).itertuples():
+            lines.append(
+                f"{row.demo:<16} {str(row.name)[:20]:<20} {row.stat:<15} "
+                f"{row.ours:>6} {row.game:>6} {row.difference:>+5}"
+            )
+        if len(diffs) > MAX_LISTED:
+            lines.append(f"... and {len(diffs) - MAX_LISTED} more in the report")
+    for name, reason in result.skipped:
+        lines.append(f"skipped {name[:12]}: {reason}")
+    return "\n".join(lines)
 
 
 def _ingest(paths: list[Path]) -> int:

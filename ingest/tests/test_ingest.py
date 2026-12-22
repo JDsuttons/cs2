@@ -45,7 +45,7 @@ def test_new_demo_writes_meta_and_header(demos: Path, data: Path) -> None:
     assert meta["match_id"] == match_id
     assert meta["parser"] == "demoparser2"
     assert meta["parser_version"] == "0.42.2"
-    assert meta["schema_version"] == 4
+    assert meta["schema_version"] == 5
     assert meta["ingested_at"].endswith("Z")
     assert meta["demo"] == {"file_name": "g001-DD2.dem", "size_bytes": 8, "sha256": match_id}
     assert meta["header"] == {
@@ -146,7 +146,7 @@ def test_new_parser_version_reingests_and_replaces_folder(demos: Path, data: Pat
     folder = data / "matches" / sha256_file(path)
     (folder / "stale.parquet").write_bytes(b"from the old version")
 
-    [result] = ingest(demos, data, versions=Versions("0.43.0", 4))
+    [result] = ingest(demos, data, versions=Versions("0.43.0", 5))
 
     assert result.status is Status.OK
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
@@ -187,7 +187,7 @@ def test_failed_reingest_keeps_the_old_folder(demos: Path, data: Path) -> None:
     def boom(path: Path) -> ParsedDemo:
         raise RuntimeError("parser broke")
 
-    [result] = ingest(demos, data, versions=Versions("0.43.0", 4), parse=boom)
+    [result] = ingest(demos, data, versions=Versions("0.43.0", 5), parse=boom)
 
     assert result.status is Status.FAIL
     folder = data / "matches" / sha256_file(path)

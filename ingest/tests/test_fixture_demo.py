@@ -99,20 +99,26 @@ def test_every_kill_has_a_weapon(ingested: tuple[dict, Path]) -> None:
 
 
 def test_event_stats_match_the_scoreboard(ingested: tuple[dict, Path]) -> None:
-    from cs2ingest.scoreboard import compare, stats_from_events
+    """Ticket 05: all six stats exact for every player."""
+    from cs2ingest.check import check_match
 
     _, folder = ingested
-    kills = pd.read_parquet(folder / "kills.parquet")
-    damage = pd.read_parquet(folder / "damage.parquet")
-    game = pd.read_parquet(folder / "scoreboard.parquet")
-    report = compare(game, stats_from_events(kills, damage))
+    report = check_match(folder)
+    assert report["steamid"].nunique() == 10
+    assert len(report) == 60
+    diffs = report[report["difference"] != 0]
+    assert diffs.empty, diffs.to_string()
 
-    assert len(game) == 10
-    exact = report[report["stat"] != "utility_damage"]
-    assert (exact["difference"] == 0).all(), exact[exact["difference"] != 0].to_string()
-    # Known gap: utility damage is up to 1 point high for some players; ticket 05 fixes it.
-    utility = report[report["stat"] == "utility_damage"]
-    assert utility["difference"].abs().max() <= 1, utility.to_string()
+
+def test_grenade_impacts_are_left_out_of_utility_damage(ingested: tuple[dict, Path]) -> None:
+    # The four 1-damage hits by grenades in flight that made utility damage 1 point high.
+    _, folder = ingested
+    damage = pd.read_parquet(folder / "damage.parquet")
+    impacts = damage[damage["is_grenade_impact"]]
+    he_or_fire = impacts[impacts["weapon"].isin(["hegrenade", "molotov", "incgrenade"])]
+    assert sorted(he_or_fire["weapon"]) == ["hegrenade", "hegrenade", "hegrenade", "molotov"]
+    assert (impacts["dmg_health"] == 1).all()
+    assert not impacts["is_utility"].any()
 
 
 def test_ticks_table(ingested: tuple[dict, Path]) -> None:
