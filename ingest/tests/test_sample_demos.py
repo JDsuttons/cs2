@@ -59,6 +59,9 @@ def test_rounds_agree_with_parser_score(name: str) -> None:
     if name in PARSER_SCORE_FOR_OLD_BLANKS:
         assert (parser_t, parser_ct) == PARSER_SCORE_FOR_OLD_BLANKS[name]
 
+    kills = output.tables["kills"]
+    assert kills["weapon"].notna().all() and (kills["weapon"] != "").all()
+
     # Sides swap at halftime and mid-overtime only (checked by eye on g009-MIR, 36 rounds).
     on_ct = rounds["ct_team_clan_name"].tolist()
     swaps = {r for r in range(1, n) if on_ct[r - 1] != on_ct[r]}

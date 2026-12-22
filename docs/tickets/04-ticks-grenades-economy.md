@@ -8,6 +8,7 @@ Blocked by: 02
 - `grenades.parquet`: rows with a position only, plus a per-grenade summary (throw tick and point, landing tick and point, linked detonation).
 - `economy.parquet`: freeze-end and round-end snapshots per player, with `buy_type` from the constants module.
 - Record input-field coverage in `meta.json`.
+- Add the shooter's `yaw`, `pitch` and speed to `shots` (left from ticket 03: speed needs consecutive ticks). Fold the sampled-ticks request in `parse.py` into the one full `parse_ticks` call.
 
 ## Done when
 

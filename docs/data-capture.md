@@ -48,11 +48,19 @@ Request all of these in one `parse_events` call with `player=["X","Y","Z","team_
 | --- | --- | --- | --- |
 | `kills` | `player_death` | Weapon is `weapon` (not `weapon_killed_by`). Keep `headshot`, `penetrated`, `thrusmoke`, `attackerblind`, `attackerinair`, `noscope`, `assistedflash`, `distance`, `hitgroup`, `wipe`. Flag `team_kill` and `suicide` | 115 |
 | `damage` | `player_hurt` | `health` is after the hit. Add `dmg_health_capped` (recipe below) and `is_utility` | 445 |
-| `shots` | `weapon_fire` | Add the shooter's `yaw`, `pitch` and speed from `ticks` | 2,628 |
+| `shots` | `weapon_fire` | Add the shooter's `yaw`, `pitch` and speed from `ticks` (ticket 04: needs consecutive ticks) | 2,628 |
 | `blinds` | `player_blind` | `blind_duration` in seconds. Flag `team_flash` and `self_flash` | 145 |
 | `utility` | `smokegrenade_detonate` `smokegrenade_expired` `flashbang_detonate` `hegrenade_detonate` `inferno_startburn` `inferno_expire` `decoy_detonate` | One table, `kind` column, `entityid` links start and end | 359 |
 | `bomb` | `bomb_beginplant` `bomb_planted` `bomb_begindefuse` `bomb_defused` `bomb_exploded` `bomb_dropped` `bomb_pickup` | Take the site letter from the planter's `last_place_name` (`BombsiteA` or `BombsiteB`); the event's `site` is an entity ID | 82 |
 | `items` | `item_pickup` `item_equip` `weapon_reload` `weapon_zoom` `player_jump` | `kind` column | about 5,600 |
+
+Every event table keeps all the parser's columns, minus `total_rounds_played` (replaced by `round`) and the skin and item-ownership fields `weapon_itemid`, `weapon_fauxitemid`, `weapon_originalowner_xuid` and `ispainted`. Tables with several source events have a `kind` column holding the event name. Rows outside the live window are dropped; `meta.json` records the row counts before the filter (`event_counts_raw`). Also added: `team_damage` and `self_damage` on `damage`; on `bomb`, the event's `site` becomes `site_entity` and `site` holds the letter, taken from the planter's place for plants and from the round's plant for defuses and explosions.
+
+On `g011-ANC` the live window keeps 106 kills, 426 damage, 2,603 shots, 145 blinds, 359 utility, 79 bomb and 5,423 item rows.
+
+## scoreboard
+
+The game's own `kills_total`, `deaths_total`, `assists_total`, `headshot_kills_total`, `damage_total` and `utility_damage_total` per player at the last live `round_end` tick: the ground truth for the checks (CLAUDE.md). Read in the same `parse_ticks` call as the round boundaries and the health before each hit.
 
 ## grenades
 

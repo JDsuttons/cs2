@@ -13,7 +13,7 @@ uv run pytest -m sample           # slower checks across the 15 demos in ingest/
 uv run ruff check
 ```
 
-Each demo becomes `data/matches/<sha256>/` (`meta.json`, `header.parquet`, `rounds.parquet`); set `CS2_DATA_DIR` to write elsewhere. Demos already ingested with the same parser and schema version are skipped, byte-identical copies are reported as duplicates, and failures go to `data/ingest-errors.jsonl`. See `docs/plan.md` for where this is going.
+Each demo becomes `data/matches/<sha256>/` (`meta.json` and one Parquet file per table: `header`, `rounds`, `kills`, `damage`, `shots`, `blinds`, `utility`, `bomb`, `items`, `scoreboard`); set `CS2_DATA_DIR` to write elsewhere. Demos already ingested with the same parser and schema version are skipped, byte-identical copies are reported as duplicates, and failures go to `data/ingest-errors.jsonl`. See `docs/plan.md` for where this is going.
 
 The Node tool below stays until ticket 07 retires it.
 
