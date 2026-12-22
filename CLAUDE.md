@@ -27,7 +27,7 @@ Turns Counter-Strike 2 demos (`.dem`) into a complete, match-labelled dataset, t
 
 ## Ground truth
 
-The game's own scoreboard fields (`kills_total`, `deaths_total`, `assists_total`, `headshot_kills_total`, `damage_total`, `utility_damage_total`) at the last live `round_end` tick are the check for every stat built from events. A stat change is done when the scoreboard check is green on the fixture demo and the mismatch report across `demos/` is no worse than before.
+The game's own scoreboard fields (`kills_total`, `deaths_total`, `assists_total`, `headshot_kills_total`, `damage_total`, `utility_damage_total`) at the last live `round_end` tick are the check for every stat built from events. A stat change is done when the scoreboard check is green on the fixture demo and the mismatch report across the demo sample (`ingest/tests/sample_demos.txt`) is no worse than before.
 
 ## Working here
 

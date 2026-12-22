@@ -3,11 +3,12 @@ from pathlib import Path
 import pytest
 
 from cs2ingest.config import Versions
+from cs2ingest.parse import ParsedDemo
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_DEMO = REPO_ROOT / "demos" / "g011-ANC.dem"
 
-VERSIONS = Versions(parser="0.42.2", schema=1)
+VERSIONS = Versions(parser="0.42.2", schema=2)
 
 
 def fake_header(path: Path) -> dict[str, str]:
@@ -19,6 +20,14 @@ def fake_header(path: Path) -> dict[str, str]:
         "demo_version_name": "valve_demo_2",
         "client_name": "SourceTV Demo",
     }
+
+
+def fake_parse(path: Path) -> ParsedDemo:
+    """A 15-round match shaped like g011-ANC, with fake_header's header."""
+    from synthetic import regulation_winners, synthetic_match
+
+    winners = regulation_winners(set(range(1, 7)) | set(range(8, 12)), 15)
+    return synthetic_match(winners, header=fake_header(path))
 
 
 def write_demo(folder: Path, name: str, content: bytes) -> Path:

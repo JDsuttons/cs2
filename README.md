@@ -9,10 +9,11 @@ uv sync
 uv run cs2 ingest                 # every demo in CS2_DEMO_DIR, else demos/
 uv run cs2 ingest demos\g011-ANC.dem other\folder
 uv run pytest
+uv run pytest -m sample           # slower checks across the 15 demos in ingest/tests/sample_demos.txt
 uv run ruff check
 ```
 
-Each demo becomes `data/matches/<sha256>/` (`meta.json`, `header.parquet`); set `CS2_DATA_DIR` to write elsewhere. Demos already ingested with the same parser and schema version are skipped, byte-identical copies are reported as duplicates, and failures go to `data/ingest-errors.jsonl`. See `docs/plan.md` for where this is going.
+Each demo becomes `data/matches/<sha256>/` (`meta.json`, `header.parquet`, `rounds.parquet`); set `CS2_DATA_DIR` to write elsewhere. Demos already ingested with the same parser and schema version are skipped, byte-identical copies are reported as duplicates, and failures go to `data/ingest-errors.jsonl`. See `docs/plan.md` for where this is going.
 
 The Node tool below stays until ticket 07 retires it.
 

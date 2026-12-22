@@ -1,0 +1,18 @@
+# Demo sample for checks across demos (docs/decisions.md, 9).
+# One file name per line, looked up in CS2_DEMO_DIR (default demos/). Missing files are skipped.
+# Round counts are rough, from the old Node CSVs.
+g011-ANC.dem    # fixture demo, 15 rounds
+g009-MIR.dem    # longest match, 36 rounds: double overtime
+g021-ANU.dem    # 35 rounds: overtime
+g068-anu.dem    # 35 rounds: overtime, later batch
+g037-ANC.dem    # 28 rounds: single overtime
+g048-INF.dem    # team_rounds_total was blank in the old CSVs
+g056-NUKE.dem   # team_rounds_total was blank in the old CSVs
+g032-ANU.dem    # shortest match, 14 rounds
+g006-NUKE.dem   # 24 rounds: full regulation
+g053-DD2.dem    # same file as g054-ANC.dem
+g001-DD2.dem    # first demo, older patch (14071)
+g005-TRN.dem    # only map not otherwise covered: Train
+g065-mir.dem    # later batch, short match
+g072-anu.dem    # later batch
+g080-anc.dem    # last demo
